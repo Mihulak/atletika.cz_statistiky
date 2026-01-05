@@ -1,120 +1,103 @@
 import os
 import json
-import time
-import io
 import pandas as pd
-from datetime import datetime
+import io
 from playwright.sync_api import sync_playwright
 import gspread
 from oauth2client.service_account import ServiceAccountCredentials
 
-# --- KONFIGURACE TESTU ---
+# --- KONFIGURACE ---
 NAZEV_TABULKY = "IMPORT - Atletika.cz - 60m - 2011_a_mladší"
-DISCIPLINA_NAZEV = "60 m"
-ROCNIKY_HLEDANI = ["11"]  # JENOM JEDEN ROČNÍK PRO TEST
-
-# ... (funkce parse_czech_date, clean_time, determine_gender, get_data_pagination zůstávají STEJNÉ jako v předchozím dlouhém kódu) ...
-# Zkopírujte si je z předchozí odpovědi, nebo sem mám dát celý kód znovu?
-# Pro jistotu dávám CELÝ kód zkrácený pro test:
-
-def parse_czech_date(date_str):
-    try: return datetime.strptime(str(date_str).strip(), "%d.%m.%Y")
-    except: return None
-
-def clean_time(t):
-    try: return float(str(t).replace('=', '').replace(',', '.').strip())
-    except: return 999.0
-
-def determine_gender(row):
-    disc_text = str(row.get("Disciplína", "")).upper()
-    male_indicators = ["/M/", "/ŽCI", "/DCI", "/J/", "ŽCI", "MUŽI"]
-    for ind in male_indicators:
-        if ind in disc_text: return "ŽÁCI"
-    return "ŽÁKYNĚ"
-
-def get_data_pagination(page, disciplina, rocnik, rok, only_december=False):
-    print(f"   ⬇️ {rok} | Ročník {rocnik} (Kategorie: VŠE)...")
-    try:
-        page.goto("https://online.atletika.cz/kalendar/rozsirene-hledani/")
-        page.select_option("select#season", label=str(rok))
-        try: page.select_option("select#type", label="Halová")
-        except: pass
-        page.select_option("select#category", label="Vše")
-        
-        options = page.locator("select#discipline option").all()
-        found_val = None
-        for opt in options:
-            if disciplina.lower() in opt.text_content().strip().lower():
-                found_val = opt.get_attribute("value")
-                break
-        if found_val: page.select_option("select#discipline", value=found_val)
-        
-        try: page.fill("input[name*='BirthYear']", rocnik)
-        except: 
-            try: page.fill("input#txtBirthYear", rocnik)
-            except: pass
-        
-        try: page.select_option("select#order", label="Ne")
-        except: pass
-
-        page.click("input[type='submit']")
-        page.wait_for_timeout(1000)
-
-    except Exception: return pd.DataFrame()
-
-    all_dfs = []
-    while True:
-        try:
-            content = page.content()
-            tables = pd.read_html(io.StringIO(content))
-            current_df = None
-            for t in tables:
-                if "Výkon" in t.columns and "Datum" in t.columns:
-                    current_df = t; break
-            
-            if current_df is None or current_df.empty: break 
-
-            current_df["Datum_Obj"] = current_df["Datum"].apply(parse_czech_date)
-            
-            if only_december:
-                df_prosinec = current_df[current_df["Datum_Obj"].apply(lambda d: d and d.month == 12)].copy()
-                if current_df["Datum_Obj"].apply(lambda d: d and d.month < 12).any():
-                    if not df_prosinec.empty:
-                        df_prosinec["Zdroj_Rok"] = rok
-                        all_dfs.append(df_prosinec)
-                    break 
-                current_df = df_prosinec
-
-            if not current_df.empty:
-                current_df["Zdroj_Rok"] = rok
-                all_dfs.append(current_df)
-            
-            next_button = page.locator("a:text-is('›')").first
-            if next_button.is_visible():
-                next_button.click()
-                page.wait_for_timeout(800)
-            else: break
-        except: break
-
-    return pd.concat(all_dfs, ignore_index=True) if all_dfs else pd.DataFrame()
+# Zkuste variantu s mezerou i bez, pro jistotu hledáme substring
+DISCIPLINA_HLEDANA = "60" 
 
 def run():
-    print(f"🚀 TEST START: Jen 2025 (Prosinec) + Ročník 11")
+    print("🚀 START: Super-jednoduchý test (2026 / 11)")
 
+    # 1. Login
     creds_json = os.environ.get("GOOGLE_CREDENTIALS")
-    if not creds_json:
-         if os.path.exists("credentials.json"):
-             with open("credentials.json") as f: creds_json = f.read()
-         else: raise ValueError("Chybí klíč!")
+    if not creds_json: 
+        print("❌ Chybí GOOGLE_CREDENTIALS"); return
+    
     creds = ServiceAccountCredentials.from_json_keyfile_dict(json.loads(creds_json), ["https://spreadsheets.google.com/feeds", "https://www.googleapis.com/auth/drive"])
     client = gspread.authorize(creds)
-    spreadsheet = client.open(NAZEV_TABULKY)
+    try:
+        sh = client.open(NAZEV_TABULKY)
+        print(f"✅ Tabulka '{NAZEV_TABULKY}' nalezena.")
+    except:
+        print(f"❌ Tabulka '{NAZEV_TABULKY}' NENALEZENA!"); return
 
+    # 2. Web
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         page = browser.new_page()
-        raw_data = []
+        
+        print("🌍 Jdu na web...")
+        page.goto("https://online.atletika.cz/kalendar/rozsirene-hledani/")
+        
+        # Filtry
+        print("   Nastavuji filtry: 2026, Vše, 60m, Ročník 11...")
+        page.select_option("select#season", label="2026")
+        page.select_option("select#category", label="Vše") # Důležité!
+        
+        # Disciplína - najít 60m
+        options = page.locator("select#discipline option").all()
+        found_val = None
+        for opt in options:
+            txt = opt.text_content().strip()
+            if "60 m" in txt or "60m" in txt: # Hledáme cokoliv s 60m
+                # Pozor na 60 m př. - musíme to odlišit. 
+                # Pro test vezmeme první shodu co obsahuje "60 m" a není překážek
+                if "př" not in txt and "60 m" in txt:
+                    found_val = opt.get_attribute("value")
+                    print(f"   Nalezená disciplína: {txt}")
+                    break
+        
+        if found_val:
+            page.select_option("select#discipline", value=found_val)
+        else:
+            print("❌ Disciplína 60m nenalezena v menu!")
+            return
 
-        # --- JEN TATO ČÁST PRO TEST ---
-        # Rok 2026 (Komplet) -> VYPNUTO
-        # for rocnik in ROCNIKY_HLE
+        # Ročník 11
+        try: page.fill("input[name*='BirthYear']", "11")
+        except: page.fill("input#txtBirthYear", "11")
+        
+        # Odeslat
+        print("   Odesílám formulář...")
+        page.click("input[type='submit']")
+        page.wait_for_timeout(2000) # Čekáme déle
+        
+        # 3. Čtení
+        print("   Čtu tabulku...")
+        content = page.content()
+        
+        # Debug: Uložíme kus HTML do logu, kdyby tabulka nebyla
+        # print(content[:500]) 
+
+        try:
+            dfs = pd.read_html(io.StringIO(content))
+            final_df = None
+            for df in dfs:
+                if "Výkon" in df.columns:
+                    final_df = df
+                    break
+            
+            if final_df is not None:
+                print(f"✅ Mám data! {len(final_df)} řádků.")
+                print(final_df.head()) # Vypíše první řádky do logu
+                
+                # Uložit do listu ŽÁCI (jen pro test, přepíšeme vše)
+                sh.worksheet("ŽÁCI").clear()
+                sh.worksheet("ŽÁCI").update("A1", [final_df.columns.tolist()] + final_df.fillna("").astype(str).values.tolist())
+                print("✅ Uloženo do Google Sheets (list ŽÁCI).")
+            else:
+                print("⚠️ Tabulka s výkonem nenalezena na stránce výsledků.")
+                
+        except Exception as e:
+            print(f"❌ Chyba parsování tabulky: {e}")
+
+        browser.close()
+
+if __name__ == "__main__":
+    run()

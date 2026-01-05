@@ -12,6 +12,7 @@ from oauth2client.service_account import ServiceAccountCredentials
 NAZEV_TABULKY = "IMPORT - Atletika.cz"
 ROCNIKY_HLEDANI = ["11", "12", "13", "14"] 
 
+# Seznam disciplín
 DISCIPLINY = {
     "60m": "60 m",
     "150m": "150 m",
@@ -31,19 +32,18 @@ def clean_time(t):
 
 def determine_gender(row):
     """
-    Opravená logika:
-    Přidáno "/M" a "/M/" do mužských klíčových slov, aby se chytily
-    disciplíny jako '150 m/M' nebo 'dálka/M'.
+    VYLEPŠENÁ LOGIKA (Oprava '/M'):
+    Toto je ta nová část, která vyřeší Kulíška v dívkách.
+    Přidáno "/M" a další varianty.
     """
     disc_text = str(row.get("Disciplína", "")).upper().strip()
     
     # --- KATEGORIE PRO KLUKY ---
-    # Důležité: "/M" chytne "150 m/M", ale nechytne "150 m" (kde je m malé a bez lomítka)
     MALE_KEYWORDS = [
         "ŽCM", "/ŽCM",          # Ml. žáci
         "ŽCI", "/ŽCI",          # St. žáci
         "MUŽI", "/MUŽI",        # Muži (dlouhé)
-        "/M", "/M/", "(M)",     # Muži (krátké - TOHLE OPRAVUJE VÁŠ PROBLÉM)
+        "/M", "/M/", "(M)",     # Muži (krátké - OPRAVA)
         "DCI", "DOROSTENCI",    # Dorostenci
         "JUNIOŘI", "/J/",       # Junioři
         "ELEH", "/ELEH",        # Elévové Hoši
@@ -64,14 +64,13 @@ def determine_gender(row):
 
     # 1. Je to KLUK?
     for kw in MALE_KEYWORDS: 
-        # Zkontrolujeme, zda se klíčové slovo (např "/M") nachází v textu
         if kw in disc_text: return "ŽÁCI"
         
     # 2. Je to HOLKA?
     for kw in FEMALE_KEYWORDS: 
         if kw in disc_text: return "ŽÁKYNĚ"
 
-    # 3. Default (pokud tam není ani M ani Ž)
+    # 3. Default
     return "ŽÁKYNĚ"
 
 def download_pages(page, rok, only_december=False):
@@ -115,26 +114,21 @@ def download_pages(page, rok, only_december=False):
     return pd.DataFrame()
 
 def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
+    # TATO FUNKCE JE VRÁCENA DO PŮVODNÍHO STAVU (NAVIGACE)
     print(f"\n🔹 ZPRACOVÁVÁM: {disc_prefix} (hledám '{disc_search_text}')...")
     
     try: page.select_option("select#type", label="Halová")
     except: pass
-    page.wait_for_timeout(1000)
+    page.wait_for_timeout(1500)
 
     found_val = None
     
-    # 1. Zkusíme 2026
-    page.select_option("select#season", label="2026")
-    page.wait_for_timeout(1500)
-    
-    options = page.locator("select#discipline option").all()
-    for opt in options:
+    # Hledáme v aktuálním roce (2026)
+    for opt in page.locator("select#discipline option").all():
         txt = opt.text_content().strip()
         if disc_search_text.lower() in txt.lower() and "př" not in txt.lower() and "chůze" not in txt.lower():
-             found_val = opt.get_attribute("value")
-             break
+             found_val = opt.get_attribute("value"); break
     
-    # 2. Pokud není v 2026, zkusíme 2025
     if found_val:
         page.select_option("select#discipline", value=found_val)
     else:
@@ -147,43 +141,46 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
                 found_val = opt.get_attribute("value"); break
         if found_val: page.select_option("select#discipline", value=found_val)
         
+        # Návrat na 2026
         page.select_option("select#season", label="2026")
-        page.wait_for_timeout(1000)
+        page.wait_for_timeout(2000)
 
     if not found_val:
-        print(f"❌ Chyba: Disciplína '{disc_search_text}' vůbec nenalezena.")
+        print(f"❌ Chyba: Disciplína '{disc_search_text}' nenalezena. Přeskakuji.")
         return
 
     raw_data = []
 
+    # --- 2. CYKLUS PŘES ROČNÍKY ---
     for rocnik in ROCNIKY_HLEDANI:
         # 2026
         page.select_option("select#season", label="2026")
-        page.wait_for_timeout(300)
+        page.wait_for_timeout(500)
         page.fill("input#year", rocnik)
         page.click("input[type='submit']")
-        page.wait_for_timeout(600)
+        page.wait_for_timeout(800)
         
         df_26 = download_pages(page, 2026, only_december=False)
         if not df_26.empty: raw_data.append(df_26)
 
-        # 2025 (prosinec)
+        # 2025
         page.select_option("select#season", label="2025")
-        page.wait_for_timeout(1000)
+        page.wait_for_timeout(1500)
         page.fill("input#year", rocnik)
         page.click("input[type='submit']")
-        page.wait_for_timeout(600)
+        page.wait_for_timeout(800)
 
         df_25 = download_pages(page, 2025, only_december=True)
         if not df_25.empty: raw_data.append(df_25)
 
+    # --- 3. ZPRACOVÁNÍ A ULOŽENÍ ---
     if not raw_data:
         print(f"   ⚠️ Žádná data pro {disc_prefix}.")
         return
 
     full_df = pd.concat(raw_data, ignore_index=True)
     full_df["Cilovy_List"] = full_df.apply(determine_gender, axis=1)
-
+    
     # Řazení
     if "Výkon" in full_df.columns:
         full_df["Sort"] = full_df["Výkon"].apply(clean_time)
@@ -213,10 +210,10 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
                 print(f"   ✅ Uloženo: {sheet_name} ({len(data)} řádků)")
             except Exception as e: print(f"   ❌ Chyba zápisu {sheet_name}: {e}")
         else:
-            print(f"   ⚠️ {sheet_name} je PRÁZDNÁ.")
+            print(f"   ⚠️ {sheet_name}: Prázdné.")
 
 def run():
-    print(f"🚀 START: Hromadný Import - OPRAVA 'M' v dívkách")
+    print(f"🚀 START: Hromadný Import - STABILNÍ VERZE + OPRAVA /M")
 
     creds_json = os.environ.get("GOOGLE_CREDENTIALS")
     if not creds_json:

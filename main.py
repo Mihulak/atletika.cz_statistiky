@@ -32,37 +32,31 @@ def clean_time(t):
 
 def determine_gender(row):
     """
-    Rozšířená detekce pohlaví včetně zkratek pro mladší žactvo (Žcm/Žkm).
+    Přesná detekce pohlaví pro 14 kategorií (7 mužských + 7 ženských).
+    Odstraněny obecné zkratky (H, D, MŽCI...) pro vyšší přesnost.
     """
     disc_text = str(row.get("Disciplína", "")).upper()
     
-    # KLÍČOVÁ SLOVA PRO KLUKY
-    # Žcm = Mladší žáci, Žci = Starší žáci, Dci = Dorostenci, J = Junioři, M = Muži
-    # H = Hoši, Elévové
+    # KLÍČOVÁ SLOVA PRO KLUKY (7 kategorií)
     MALE = [
-        "/ŽCM", "ŽCM",          # Mladší žáci (TOHLE CHYBĚLO)
-        "/ŽCI", "ŽCI",          # Starší žáci
-        "/MŽCI", "MŽCI",        # Alternativa ml. žáci
-        "/M/", "/MUŽI", "MUŽI", # Muži
-        "/DCI", "DOROSTENCI",   # Dorostenci
-        "/J/", "JUNIOŘI",       # Junioři
-        "/H/", "HOŠI",          # Hoši
-        "/ELCI", "ELÉVOVÉ",     # Elévové
-        "/U23M", "U23M"
+        "/ŽCM", "ŽCM",          # 1. Mladší žáci
+        "/ŽCI", "ŽCI",          # 2. Starší žáci
+        "/M/", "/MUŽI", "MUŽI", # 3. Muži
+        "/DCI", "DOROSTENCI",   # 4. Dorostenci
+        "/J/", "JUNIOŘI",       # 5. Junioři
+        "/ELEH", "ELEH",        # 6. Elévové Hoši
+        "/U23M", "U23M"         # 7. U23 Muži
     ]
     
-    # KLÍČOVÁ SLOVA PRO HOLKY
-    # Žkm = Mladší žákyně, Žky = Starší žákyně, Dky = Dorostenky...
+    # KLÍČOVÁ SLOVA PRO HOLKY (7 kategorií)
     FEMALE = [
-        "/ŽKM", "ŽKM",          # Mladší žákyně (TOHLE CHYBĚLO)
-        "/ŽKY", "ŽKY",          # Starší žákyně
-        "/MŽKY", "MŽKY",        # Alternativa ml. žákyně
-        "/Ž/", "/ŽENY", "ŽENY", # Ženy
-        "/DKY", "DOROSTENKY",   # Dorostenky
-        "/JKY", "JUNIORKY",     # Juniorky
-        "/D/", "DÍVKY",         # Dívky
-        "/ELKY", "ELÉVKY",      # Elévky
-        "/U23Z", "U23Z"
+        "/ŽKM", "ŽKM",          # 1. Mladší žákyně
+        "/ŽKY", "ŽKY",          # 2. Starší žákyně
+        "/Ž/", "/ŽENY", "ŽENY", # 3. Ženy
+        "/DKY", "DOROSTENKY",   # 4. Dorostenky
+        "/JKY", "JUNIORKY",     # 5. Juniorky
+        "/ELED", "ELED",        # 6. Elévky Dívky
+        "/U23Z", "U23Z"         # 7. U23 Ženy
     ]
 
     # 1. Kontrola KLUKŮ
@@ -73,8 +67,7 @@ def determine_gender(row):
     for kw in FEMALE: 
         if kw in disc_text: return "ŽÁKYNĚ"
         
-    # Default (pokud se nepodaří určit, spadne sem)
-    # Většinou to jsou holky, pokud tam není explicitně mužský znak, ale u 'Open' závodů to může být zrádné.
+    # Default (pokud se nepodaří určit, spadne sem - většinou chybný zápis v IS)
     return "ŽÁKYNĚ"
 
 def download_pages(page, rok, only_december=False):
@@ -188,10 +181,8 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
     # Řazení
     if "Výkon" in full_df.columns:
         full_df["Sort"] = full_df["Výkon"].apply(clean_time)
-        # Technické disciplíny (Větší = Lepší)
         if disc_prefix in ["DÁLKA", "VÝŠKA", "KOULE"]:
             full_df = full_df.sort_values(by="Sort", ascending=False)
-        # Běhy (Menší = Lepší)
         else:
             full_df = full_df.sort_values(by="Sort", ascending=True)
         del full_df["Sort"]
@@ -219,7 +210,7 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
             print(f"   ⚠️ {sheet_name}: Prázdné.")
 
 def run():
-    print(f"🚀 START: Hromadný Import - OPRAVENÉ TŘÍDĚNÍ (Žcm/Žkm)")
+    print(f"🚀 START: Hromadný Import - FINAL (7+7 Kategorií)")
 
     creds_json = os.environ.get("GOOGLE_CREDENTIALS")
     if not creds_json:

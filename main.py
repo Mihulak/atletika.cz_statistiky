@@ -12,6 +12,7 @@ from oauth2client.service_account import ServiceAccountCredentials
 NAZEV_TABULKY = "IMPORT - Atletika.cz - 60m - 2011_a_mladší"
 DISCIPLINA_NAZEV = "60 m" 
 ROCNIKY_HLEDANI = ["11", "12", "13", "14"] 
+ROKY_KE_STAZENI = [2025, 2026]
 
 def parse_czech_date(date_str):
     try: return datetime.strptime(str(date_str).strip(), "%d.%m.%Y")
@@ -32,12 +33,8 @@ def determine_gender(row):
     return "ŽÁKYNĚ"
 
 def download_pages(page, rok, only_december=False):
-    """
-    Funkce jen pro stažení stránek, když už je filtr nastavený.
-    """
     all_dfs = []
     page_num = 1
-    
     while True:
         try:
             content = page.content()
@@ -51,7 +48,6 @@ def download_pages(page, rok, only_december=False):
 
             current_df["Datum_Obj"] = current_df["Datum"].apply(parse_czech_date)
             
-            # Filtr Prosinec
             if only_december:
                 df_prosinec = current_df[current_df["Datum_Obj"].apply(lambda d: d is not None and d.month == 12)].copy()
                 if current_df["Datum_Obj"].apply(lambda d: d is not None and d.month < 12).any():
@@ -78,7 +74,7 @@ def download_pages(page, rok, only_december=False):
     return pd.DataFrame()
 
 def run():
-    print(f"🚀 START: Import {DISCIPLINA_NAZEV} (Strategie: Disciplína -> Hala -> Rok -> Ročník)")
+    print(f"🚀 START: Import {DISCIPLINA_NAZEV} (Zjednodušený Cik-Cak)")
 
     creds_json = os.environ.get("GOOGLE_CREDENTIALS")
     if not creds_json:
@@ -97,66 +93,84 @@ def run():
         page.goto("https://online.atletika.cz/kalendar/rozsirene-hledani/")
         page.wait_for_timeout(2000)
 
-        # --- 1. INICIALIZACE FILTRŮ (Jednou na začátku) ---
-        print("⚙️ Inicializace filtrů...")
+        # --- 1. NASTAVENÍ SPOLEČNÝCH FILTRŮ (Využijeme aktuální rok) ---
+        print("⚙️ Nastavuji filtry...")
         
-        # A) Kategorie VŠE (aby se načetly disciplíny)
+        # Kategorie VŠE
         page.select_option("select#category", label="Vše")
         page.wait_for_timeout(2000)
 
-        # B) Disciplína
+        # Pokus najít disciplínu v aktuálním roce
         found_val = None
         for opt in page.locator("select#discipline option").all():
             txt = opt.text_content().strip()
             if DISCIPLINA_NAZEV.lower() in txt.lower() and "př" not in txt.lower():
                 found_val = opt.get_attribute("value"); break
         
-        if found_val: page.select_option("select#discipline", value=found_val)
-        else: print("❌ Disciplína nenalezena!"); return
-        page.wait_for_timeout(1000)
+        if found_val:
+            page.select_option("select#discipline", value=found_val)
+            print("   ✅ Disciplína nalezena v defaultním roce.")
+        else:
+            # Pokud není (např. v roce 2026 na začátku roku), přepneme na 2025
+            print("   ⚠️ Disciplína nenalezena, přepínám na 2025...")
+            page.select_option("select#season", label="2025")
+            page.wait_for_timeout(2000)
+            
+            # Zkusíme najít znovu
+            for opt in page.locator("select#discipline option").all():
+                txt = opt.text_content().strip()
+                if DISCIPLINA_NAZEV.lower() in txt.lower() and "př" not in txt.lower():
+                    found_val = opt.get_attribute("value"); break
+            
+            if found_val: page.select_option("select#discipline", value=found_val)
+            else: print("❌ Disciplína nenalezena ani v roce 2025!"); return
 
-        # C) Halová
+        # Halová (teď už je disciplína bezpečná)
         try: page.select_option("select#type", label="Halová")
         except: pass
         page.wait_for_timeout(1000)
 
-
         raw_data = []
-        
-        # Určíme pořadí roků pro "Cik-Cak"
-        # Pro první ročník (11) začneme 2025 -> 2026
-        # Pro druhý (12) začneme tam, kde jsme skončili (2026) -> 2025
-        # Abychom minimalizovali přepínání.
-        years_sequence = [2025, 2026] 
 
         # --- 2. CYKLUS PŘES ROČNÍKY ---
-        for i, rocnik in enumerate(ROCNIKY_HLEDANI):
+        for rocnik in ROCNIKY_HLEDANI:
             print(f"\n👤 Ročník {rocnik}...")
             
-            # Vyplníme ročník
-            page.fill("input#year", rocnik)
+            # Zjistíme, jaký rok je PRÁVĚ TEĎ vybraný na stránce
+            aktualni_rok_str = page.eval_on_selector("select#season", "el => el.options[el.selectedIndex].text")
+            aktualni_rok = int(aktualni_rok_str.strip())
+            
+            # Určíme pořadí: První ten, co tam je, pak ten druhý
+            if aktualni_rok == 2026:
+                sequence = [2026, 2025]
+            else:
+                sequence = [2025, 2026] # Nebo [2025, 2026] pokud je default 2025
+            
+            # Vyfiltrujeme jen ty, co chceme stahovat (kdyby tam byl nějaký 2024 atd.)
+            sequence = [r for r in sequence if r in ROKY_KE_STAZENI]
+            
+            # Pokud v sequence něco chybí (např. jsme na 2026, ale chceme i 2025), doplníme ho na konec
+            for r in ROKY_KE_STAZENI:
+                if r not in sequence: sequence.append(r)
 
-            # Prohodíme pořadí roků pro každý sudý krok (optimalizace Cik-Cak)
-            # 1. krok: 2025 -> 2026
-            # 2. krok: 2026 -> 2025
-            current_years = years_sequence if i % 2 == 0 else years_sequence[::-1]
-
-            for rok in current_years:
+            # Projdeme roky pro daný ročník
+            for rok in sequence:
                 print(f"   📅 Rok {rok}...")
                 
-                # Změna roku (vyvolá refresh)
-                page.select_option("select#season", label=str(rok))
-                page.wait_for_timeout(2000) # Čekáme na refresh
+                # Pokud rok nesedí s tím na stránce, přepneme ho
+                if rok != aktualni_rok:
+                    page.select_option("select#season", label=str(rok))
+                    page.wait_for_timeout(2000) # Refresh
+                    aktualni_rok = rok
                 
-                # Ujistíme se, že ročník tam zůstal (někdy refresh vymaže inputy)
+                # Vyplníme ročník (input se mohl vymazat refreshem)
                 page.fill("input#year", rocnik)
                 
-                # KLIK -> FILTRUJ
+                # FILTRUJ
                 page.click("input[type='submit']")
                 page.wait_for_timeout(1500)
 
-                # Stáhnout data
-                is_december = (rok == 2025) # Pro 2025 jen prosinec
+                is_december = (rok == 2025)
                 df = download_pages(page, rok, only_december=is_december)
                 if not df.empty: raw_data.append(df)
 

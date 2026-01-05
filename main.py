@@ -72,14 +72,23 @@ def get_data_pagination(page, disciplina, rocnik, rok, only_december=False):
     try:
         page.goto("https://online.atletika.cz/kalendar/rozsirene-hledani/")
         
-        # Filtry
+        # --- 1. Filtry s PAUZAMI (aby se stihl načíst rok 2026) ---
+        
+        # A) Sezóna
         page.select_option("select#season", label=str(rok))
-        try: page.select_option("select#type", label="Halová")
+        page.wait_for_timeout(2000) # <--- DŮLEŽITÉ: Čekáme na načtení dat k roku
+
+        # B) Typ (Halová)
+        try: 
+            page.select_option("select#type", label="Halová")
+            page.wait_for_timeout(1000) # <--- Pauza pro jistotu
         except: pass
 
+        # C) Kategorie (Vše)
         page.select_option("select#category", label="Vše") 
+        page.wait_for_timeout(2000) # <--- DŮLEŽITÉ: Čekáme, až se načte seznam disciplín
         
-        # Disciplína
+        # D) Disciplína
         options = page.locator("select#discipline option").all()
         found_val = None
         for opt in options:
@@ -91,13 +100,13 @@ def get_data_pagination(page, disciplina, rocnik, rok, only_december=False):
         if found_val:
             page.select_option("select#discipline", value=found_val)
         else:
-            print(f"      ⚠️ Disciplína nenalezena.")
+            print(f"      ⚠️ Disciplína nenalezena (ani po čekání).")
             return pd.DataFrame()
         
-        # Ročník
+        # E) Ročník
         page.fill("input#year", rocnik)
 
-        # Řazení (Ne)
+        # F) Řazení (Ne)
         try: page.select_option("select#order", label="Ne")
         except: pass
 
@@ -167,7 +176,7 @@ def get_data_pagination(page, disciplina, rocnik, rok, only_december=False):
     return pd.DataFrame()
 
 def run():
-    print(f"🚀 START: Import {DISCIPLINA_NAZEV} (2011-2014) - Full Mode (Fix NaN)")
+    print(f"🚀 START: Import {DISCIPLINA_NAZEV} (2011-2014) - Full Mode (2026 Fix)")
 
     creds_json = os.environ.get("GOOGLE_CREDENTIALS")
     if not creds_json:
@@ -229,7 +238,7 @@ def run():
             sheet_data = full_df[full_df["Cilovy_List"] == list_name].copy()
             del sheet_data["Cilovy_List"] 
 
-            # DŮLEŽITÉ: Nahradit NaN (chybějící hodnoty) prázdným stringem
+            # DŮLEŽITÉ: Fix NaN
             sheet_data = sheet_data.fillna("")
 
             if not sheet_data.empty:

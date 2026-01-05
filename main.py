@@ -1,121 +1,248 @@
 import os
 import json
-import pandas as pd
+import time
 import io
+import pandas as pd
+from datetime import datetime
 from playwright.sync_api import sync_playwright
 import gspread
 from oauth2client.service_account import ServiceAccountCredentials
 
+# --- KONFIGURACE ---
 NAZEV_TABULKY = "IMPORT - Atletika.cz - 60m - 2011_a_mladší"
+DISCIPLINA_NAZEV = "60 m" 
+ROCNIKY_HLEDANI = ["11", "12", "13", "14"] 
+
+def parse_czech_date(date_str):
+    try:
+        return datetime.strptime(str(date_str).strip(), "%d.%m.%Y")
+    except:
+        return None
 
 def clean_time(t):
-    try: return float(str(t).replace('=', '').replace(',', '.').strip())
-    except: return 999.0
+    try:
+        t = str(t).replace('=', '').replace(',', '.').strip()
+        return float(t)
+    except:
+        return 999.0
 
 def determine_gender(row):
     """
-    Klíčová funkce pro třídění.
-    Vrací 'ŽÁCI' (kluci) nebo 'ŽÁKYNĚ' (holky).
+    Rozhodne, zda je to KLUK (ŽÁCI) nebo HOLKA (ŽÁKYNĚ).
+    Hledá klíčová slova kategorií ve sloupci 'Disciplína'.
     """
     disc_text = str(row.get("Disciplína", "")).upper()
     
-    # Texty, které znamenají KLUKA
-    # M = Muži, Žci = Žáci, Dci = Dorostenci, J = Junioři, U23M
-    male_indicators = ["/M/", "/ŽCI", "/DCI", "/J/", "ŽCI", "MUŽI", "DCI"]
+    # 1. Indikátory pro KLUKY (všechny možné varianty)
+    MALE_KEYWORDS = [
+        "/M/", "/MUŽI", "MUŽI", 
+        "/J/", "/JUNIOŘI", "JUNIOŘI",
+        "/DCI/", "/DOROSTENCI", "DOROSTENCI",
+        "/ŽCI/", "/ŽÁCI", "ŽÁCI",
+        "/MŽCI/", "/ML. ŽÁCI", "ML. ŽÁCI",
+        "/VETERÁNI", "VETERÁNI", "U23M"
+    ]
     
-    for ind in male_indicators:
-        if ind in disc_text:
+    # 2. Indikátory pro HOLKY
+    FEMALE_KEYWORDS = [
+        "/Ž/", "/ŽENY", "ŽENY", 
+        "/JKY/", "/JUNIORKY", "JUNIORKY",
+        "/DKY/", "/DOROSTENKY", "DOROSTENKY",
+        "/ŽKY/", "/ŽÁKYNĚ", "ŽÁKYNĚ",
+        "/MŽKY/", "/ML. ŽÁKYNĚ", "ML. ŽÁKYNĚ",
+        "/VETERÁNKY", "VETERÁNKY", "U23Z"
+    ]
+    
+    # Kontrola
+    for kw in MALE_KEYWORDS:
+        if kw in disc_text:
             return "ŽÁCI"
             
-    # Pokud tam není nic z toho, předpokládáme HOLKU
-    # (Ž, Žky, Dky, Jky...)
+    for kw in FEMALE_KEYWORDS:
+        if kw in disc_text:
+            return "ŽÁKYNĚ"
+            
+    # Default (pokud nenajde nic, většinou jde o překlep v datech nebo chybějící kat.)
+    # V atletice je často default '60 m' bez ničeho bráno spíše jako obecný start.
+    # Pro jistotu dáme ŽÁKYNĚ (nebo můžeme logovat warning)
     return "ŽÁKYNĚ"
 
-def run():
-    print("🚀 START: Test třídění (2026 / 11 -> Karty)")
-
-    creds_json = os.environ.get("GOOGLE_CREDENTIALS")
-    if not creds_json: print("❌ Chybí klíč"); return
+def get_data_pagination(page, disciplina, rocnik, rok, only_december=False):
+    print(f"   ⬇️ {rok} | Ročník {rocnik} (Kategorie: VŠE)...")
     
-    creds = ServiceAccountCredentials.from_json_keyfile_dict(json.loads(creds_json), ["https://spreadsheets.google.com/feeds", "https://www.googleapis.com/auth/drive"])
-    client = gspread.authorize(creds)
     try:
-        sh = client.open(NAZEV_TABULKY)
-        print("✅ Tabulka OK.")
-    except:
-        print("❌ Tabulka NENALEZENA!"); return
-
-    with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
-        page = browser.new_page()
-        
-        print("🌍 Web...")
         page.goto("https://online.atletika.cz/kalendar/rozsirene-hledani/")
         
-        # Filtry 2026, Vše, 60m, Ročník 11
-        page.select_option("select#season", label="2026")
-        page.select_option("select#category", label="Vše")
+        # Filtry
+        page.select_option("select#season", label=str(rok))
+        try: page.select_option("select#type", label="Halová")
+        except: pass
+
+        page.select_option("select#category", label="Vše") 
         
+        # Disciplína
         options = page.locator("select#discipline option").all()
         found_val = None
         for opt in options:
             txt = opt.text_content().strip()
-            if "60 m" in txt and "př" not in txt:
+            # Hledáme "60 m" ale ne "př" (překážky)
+            if disciplina.lower() in txt.lower() and "př" not in txt.lower():
                 found_val = opt.get_attribute("value")
                 break
-        if found_val: page.select_option("select#discipline", value=found_val)
-        else: print("❌ 60m nenalezeno"); return
-
-        # Ročník 11
-        page.fill("input#year", "11") 
-        page.click("input[type='submit']")
-        page.wait_for_timeout(3000)
         
-        content = page.content()
+        if found_val:
+            page.select_option("select#discipline", value=found_val)
+        else:
+            print(f"      ⚠️ Disciplína nenalezena.")
+            return pd.DataFrame()
+        
+        # Ročník (Opravený selektor)
+        page.fill("input#year", rocnik)
+
+        # Řazení (Ne)
+        try: page.select_option("select#order", label="Ne")
+        except: pass
+
+        # Odeslat
+        page.click("input[type='submit']")
+        page.wait_for_timeout(1500)
+
+    except Exception as e:
+        print(f"      Chyba filtru: {e}")
+        return pd.DataFrame()
+
+    # Stránkování
+    all_dfs = []
+    page_num = 1
+    
+    while True:
+        try:
+            content = page.content()
+            tables = pd.read_html(io.StringIO(content))
+            
+            current_df = None
+            for t in tables:
+                if "Výkon" in t.columns and "Datum" in t.columns:
+                    current_df = t
+                    break
+            
+            if current_df is None or current_df.empty:
+                break 
+
+            current_df["Datum_Obj"] = current_df["Datum"].apply(parse_czech_date)
+            
+            # FILTR PROSINEC
+            if only_december:
+                df_prosinec = current_df[current_df["Datum_Obj"].apply(lambda d: d is not None and d.month == 12)].copy()
+                
+                # Stopka, pokud narazíme na starší měsíc
+                contains_older = current_df["Datum_Obj"].apply(lambda d: d is not None and d.month < 12).any()
+                
+                if contains_older:
+                    if not df_prosinec.empty:
+                        df_prosinec["Zdroj_Rok"] = rok
+                        all_dfs.append(df_prosinec)
+                    print(f"      🛑 Stop (listopad) na str. {page_num}.")
+                    break 
+                
+                current_df = df_prosinec
+
+            if not current_df.empty:
+                current_df["Zdroj_Rok"] = rok
+                all_dfs.append(current_df)
+            
+            # Další stránka
+            next_button = page.locator("a:text-is('›')").first
+            if next_button.is_visible():
+                next_button.click()
+                page.wait_for_timeout(1000)
+                page_num += 1
+            else:
+                break
+
+        except Exception as e:
+            print(f"      Chyba stránkování: {e}")
+            break
+
+    if all_dfs:
+        return pd.concat(all_dfs, ignore_index=True)
+    return pd.DataFrame()
+
+def run():
+    print(f"🚀 START: Import {DISCIPLINA_NAZEV} (2011-2014) - Full Mode")
+
+    creds_json = os.environ.get("GOOGLE_CREDENTIALS")
+    if not creds_json:
+         if os.path.exists("credentials.json"):
+             with open("credentials.json") as f: creds_json = f.read()
+         else: raise ValueError("Chybí klíč!")
+             
+    creds = ServiceAccountCredentials.from_json_keyfile_dict(json.loads(creds_json), ["https://spreadsheets.google.com/feeds", "https://www.googleapis.com/auth/drive"])
+    client = gspread.authorize(creds)
+    
+    try:
+        spreadsheet = client.open(NAZEV_TABULKY)
+    except:
+        print(f"❌ Tabulka '{NAZEV_TABULKY}' neexistuje!"); return
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        page = browser.new_page()
+
+        # 1. STAHUJEME VŠE (2026 + 2025 prosinec)
+        raw_data = []
+
+        print("\n--- 2026 (Komplet) ---")
+        for rocnik in ROCNIKY_HLEDANI:
+            df = get_data_pagination(page, DISCIPLINA_NAZEV, rocnik, 2026, only_december=False)
+            if not df.empty: raw_data.append(df)
+        
+        print("\n--- 2025 (Prosinec) ---")
+        for rocnik in ROCNIKY_HLEDANI:
+            df = get_data_pagination(page, DISCIPLINA_NAZEV, rocnik, 2025, only_december=True)
+            if not df.empty: raw_data.append(df)
+        
         browser.close()
 
-        # Zpracování
-        try:
-            dfs = pd.read_html(io.StringIO(content))
-            final_df = None
-            for df in dfs:
-                if "Výkon" in df.columns: final_df = df; break
-            
-            if final_df is not None:
-                print(f"✅ Staženo {len(final_df)} řádků. Jdu třídit...")
-                
-                # 1. Přidat sloupec s určením listu
-                final_df["Cilovy_List"] = final_df.apply(determine_gender, axis=1)
-                
-                # 2. Seřadit podle času
-                final_df["Sort"] = final_df["Výkon"].apply(clean_time)
-                final_df = final_df.sort_values(by="Sort", ascending=True)
-                del final_df["Sort"]
+        # 2. ZPRACOVÁNÍ
+        if not raw_data:
+            print("⚠️ Žádná data stažena.")
+            return
 
-                # 3. Rozdělit a nahrát
-                for list_name in ["ŽÁCI", "ŽÁKYNĚ"]:
-                    # Vyfiltrujeme jen kluky nebo holky
-                    df_subset = final_df[final_df["Cilovy_List"] == list_name].copy()
-                    
-                    # Smažeme pomocný sloupec, ať ho nemáme v Excelu
-                    del df_subset["Cilovy_List"]
-                    
-                    if not df_subset.empty:
-                        print(f"   📤 {list_name}: Nahrávám {len(df_subset)} řádků...")
-                        try:
-                            ws = sh.worksheet(list_name)
-                            ws.clear()
-                            ws.update("A1", [df_subset.columns.tolist()] + df_subset.fillna("").astype(str).values.tolist())
-                            print(f"      ✅ Hotovo.")
-                        except:
-                            print(f"      ❌ Chyba: List '{list_name}' neexistuje.")
-                    else:
-                        print(f"   ⚠️ {list_name}: Žádná data (divné, pokud jsme stáhli 2026).")
+        full_df = pd.concat(raw_data, ignore_index=True)
+        print(f"\n∑ Celkem staženo: {len(full_df)} řádků. Jdu třídit...")
+
+        # Třídění podle pohlaví
+        full_df["Cilovy_List"] = full_df.apply(determine_gender, axis=1)
+
+        # Seřadit podle času
+        if "Výkon" in full_df.columns:
+            full_df["Sort"] = full_df["Výkon"].apply(clean_time)
+            full_df = full_df.sort_values(by="Sort", ascending=True)
+            del full_df["Sort"]
+
+        # Mazání sloupců
+        cols_to_drop = ["Datum_Obj", "Zdroj_Rok"]
+        for c in cols_to_drop:
+            if c in full_df.columns: del full_df[c]
+
+        # 3. NAHRÁNÍ DO GOOGLE SHEETS
+        for list_name in ["ŽÁCI", "ŽÁKYNĚ"]:
+            sheet_data = full_df[full_df["Cilovy_List"] == list_name].copy()
+            del sheet_data["Cilovy_List"] 
+
+            if not sheet_data.empty:
+                try:
+                    sheet = spreadsheet.worksheet(list_name)
+                    sheet.clear()
+                    sheet.update("A1", [sheet_data.columns.tolist()] + sheet_data.values.tolist())
+                    print(f"   ✅ {list_name}: Uloženo {len(sheet_data)} řádků.")
+                except:
+                    print(f"   ❌ List '{list_name}' neexistuje.")
             else:
-                print("⚠️ Tabulka nenalezena.")
-                
-        except Exception as e:
-            print(f"❌ Chyba: {e}")
+                print(f"   ⚠️ {list_name}: Žádná data.")
+
+    print("\n🏁 Hotovo.")
 
 if __name__ == "__main__":
     run()

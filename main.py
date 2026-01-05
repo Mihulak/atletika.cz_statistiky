@@ -21,6 +21,7 @@ def parse_czech_date(date_str):
 
 def clean_time(t):
     try:
+        # Odstraníme = a , nahradíme .
         t = str(t).replace('=', '').replace(',', '.').strip()
         return float(t)
     except:
@@ -33,7 +34,7 @@ def determine_gender(row):
     """
     disc_text = str(row.get("Disciplína", "")).upper()
     
-    # 1. Seznam pro KLUKY (všechny možné varianty)
+    # 1. Seznam pro KLUKY 
     MALE_KEYWORDS = [
         "/M/", "/MUŽI", "MUŽI", "MUŽI 20-22 LET",
         "/J/", "/JUNIOŘI", "JUNIOŘI",
@@ -43,7 +44,7 @@ def determine_gender(row):
         "/VETERÁNI", "VETERÁNI", "U23M"
     ]
     
-    # 2. Seznam pro HOLKY (všechny možné varianty)
+    # 2. Seznam pro HOLKY
     FEMALE_KEYWORDS = [
         "/Ž/", "/ŽENY", "ŽENY", "ŽENY 20-22 LET",
         "/JKY/", "/JUNIORKY", "JUNIORKY",
@@ -62,7 +63,7 @@ def determine_gender(row):
         if kw in disc_text:
             return "ŽÁKYNĚ"
             
-    # Default (pokud nenajde nic)
+    # Default
     return "ŽÁKYNĚ"
 
 def get_data_pagination(page, disciplina, rocnik, rok, only_december=False):
@@ -83,7 +84,6 @@ def get_data_pagination(page, disciplina, rocnik, rok, only_december=False):
         found_val = None
         for opt in options:
             txt = opt.text_content().strip()
-            # Hledáme "60 m" ale ne "př" (překážky)
             if disciplina.lower() in txt.lower() and "př" not in txt.lower():
                 found_val = opt.get_attribute("value")
                 break
@@ -94,7 +94,7 @@ def get_data_pagination(page, disciplina, rocnik, rok, only_december=False):
             print(f"      ⚠️ Disciplína nenalezena.")
             return pd.DataFrame()
         
-        # Ročník (Opravený selektor)
+        # Ročník
         page.fill("input#year", rocnik)
 
         # Řazení (Ne)
@@ -167,7 +167,7 @@ def get_data_pagination(page, disciplina, rocnik, rok, only_december=False):
     return pd.DataFrame()
 
 def run():
-    print(f"🚀 START: Import {DISCIPLINA_NAZEV} (2011-2014) - Full Mode")
+    print(f"🚀 START: Import {DISCIPLINA_NAZEV} (2011-2014) - Full Mode (Fix NaN)")
 
     creds_json = os.environ.get("GOOGLE_CREDENTIALS")
     if not creds_json:
@@ -229,11 +229,13 @@ def run():
             sheet_data = full_df[full_df["Cilovy_List"] == list_name].copy()
             del sheet_data["Cilovy_List"] 
 
+            # DŮLEŽITÉ: Nahradit NaN (chybějící hodnoty) prázdným stringem
+            sheet_data = sheet_data.fillna("")
+
             if not sheet_data.empty:
                 try:
                     sheet = spreadsheet.worksheet(list_name)
                     sheet.clear()
-                    # Opravená syntaxe update()
                     sheet.update(range_name="A1", values=[sheet_data.columns.tolist()] + sheet_data.values.tolist())
                     print(f"   ✅ {list_name}: Uloženo {len(sheet_data)} řádků.")
                 except Exception as e:

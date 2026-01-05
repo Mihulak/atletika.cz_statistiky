@@ -12,7 +12,7 @@ from oauth2client.service_account import ServiceAccountCredentials
 NAZEV_TABULKY = "IMPORT - Atletika.cz"
 ROCNIKY_HLEDANI = ["11", "12", "13", "14"] 
 
-# Seznam disciplín: "PREFIX_PRO_TABULKU": "TEXT_NA_WEBU"
+# Seznam disciplín
 DISCIPLINY = {
     "60m": "60 m",
     "150m": "150 m",
@@ -31,13 +31,50 @@ def clean_time(t):
     except: return 999.0
 
 def determine_gender(row):
+    """
+    Rozšířená detekce pohlaví včetně zkratek pro mladší žactvo (Žcm/Žkm).
+    """
     disc_text = str(row.get("Disciplína", "")).upper()
-    MALE = ["/M/", "/MUŽI", "MUŽI", "/J/", "JUNIOŘI", "/DCI/", "DOROSTENCI", "/ŽCI/", "/ŽÁCI", "ŽÁCI", "/MŽCI/", "ML. ŽÁCI", "/VETERÁNI", "U23M"]
-    FEMALE = ["/Ž/", "/ŽENY", "ŽENY", "/JKY/", "JUNIORKY", "/DKY/", "DOROSTENKY", "/ŽKY/", "/ŽÁKYNĚ", "ŽÁKYNĚ", "/MŽKY/", "ML. ŽÁKYNĚ", "/VETERÁNKY", "U23Z"]
+    
+    # KLÍČOVÁ SLOVA PRO KLUKY
+    # Žcm = Mladší žáci, Žci = Starší žáci, Dci = Dorostenci, J = Junioři, M = Muži
+    # H = Hoši, Elévové
+    MALE = [
+        "/ŽCM", "ŽCM",          # Mladší žáci (TOHLE CHYBĚLO)
+        "/ŽCI", "ŽCI",          # Starší žáci
+        "/MŽCI", "MŽCI",        # Alternativa ml. žáci
+        "/M/", "/MUŽI", "MUŽI", # Muži
+        "/DCI", "DOROSTENCI",   # Dorostenci
+        "/J/", "JUNIOŘI",       # Junioři
+        "/H/", "HOŠI",          # Hoši
+        "/ELCI", "ELÉVOVÉ",     # Elévové
+        "/U23M", "U23M"
+    ]
+    
+    # KLÍČOVÁ SLOVA PRO HOLKY
+    # Žkm = Mladší žákyně, Žky = Starší žákyně, Dky = Dorostenky...
+    FEMALE = [
+        "/ŽKM", "ŽKM",          # Mladší žákyně (TOHLE CHYBĚLO)
+        "/ŽKY", "ŽKY",          # Starší žákyně
+        "/MŽKY", "MŽKY",        # Alternativa ml. žákyně
+        "/Ž/", "/ŽENY", "ŽENY", # Ženy
+        "/DKY", "DOROSTENKY",   # Dorostenky
+        "/JKY", "JUNIORKY",     # Juniorky
+        "/D/", "DÍVKY",         # Dívky
+        "/ELKY", "ELÉVKY",      # Elévky
+        "/U23Z", "U23Z"
+    ]
+
+    # 1. Kontrola KLUKŮ
     for kw in MALE: 
         if kw in disc_text: return "ŽÁCI"
+        
+    # 2. Kontrola HOLEK
     for kw in FEMALE: 
         if kw in disc_text: return "ŽÁKYNĚ"
+        
+    # Default (pokud se nepodaří určit, spadne sem)
+    # Většinou to jsou holky, pokud tam není explicitně mužský znak, ale u 'Open' závodů to může být zrádné.
     return "ŽÁKYNĚ"
 
 def download_pages(page, rok, only_december=False):
@@ -62,7 +99,6 @@ def download_pages(page, rok, only_december=False):
                     if not df_prosinec.empty:
                         df_prosinec["Zdroj_Rok"] = rok 
                         all_dfs.append(df_prosinec)
-                    # print(f"      🛑 Stop (listopad) na str. {page_num}.") # Pro přehlednost vypnuto
                     break 
                 current_df = df_prosinec
 
@@ -73,7 +109,7 @@ def download_pages(page, rok, only_december=False):
             next_btn = page.locator("a:text-is('›')").first
             if next_btn.is_visible():
                 next_btn.click()
-                page.wait_for_timeout(500) # Zrychleno pro hromadný běh
+                page.wait_for_timeout(500)
                 page_num += 1
             else: break
         except: break
@@ -85,20 +121,16 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
     print(f"\n🔹 ZPRACOVÁVÁM: {disc_prefix} (hledám '{disc_search_text}')...")
     
     # --- 1. INICIALIZACE FILTRŮ (Safe Mode) ---
-    # Nejdřív Halová (zrychlení)
     try: page.select_option("select#type", label="Halová")
     except: pass
     page.wait_for_timeout(1500)
 
-    # Nastavení disciplíny (Trik 2026 -> 2025 -> 2026)
     found_val = None
     
-    # Zkusíme v aktuálním roce (asi 2026)
+    # Hledáme v aktuálním roce (2026)
     for opt in page.locator("select#discipline option").all():
         txt = opt.text_content().strip()
-        # Hledáme přesnou shodu nebo "obsahuje" (ale bez překážek)
         if disc_search_text.lower() in txt.lower() and "př" not in txt.lower() and "chůze" not in txt.lower():
-             # Extra kontrola pro "Výška" vs "Tyč" atd.
              found_val = opt.get_attribute("value"); break
     
     if found_val:
@@ -118,14 +150,14 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
         page.wait_for_timeout(2000)
 
     if not found_val:
-        print(f"❌ Chyba: Disciplína '{disc_search_text}' nenalezena ani v jednom roce. Přeskakuji.")
+        print(f"❌ Chyba: Disciplína '{disc_search_text}' nenalezena. Přeskakuji.")
         return
 
     raw_data = []
 
     # --- 2. CYKLUS PŘES ROČNÍKY ---
     for rocnik in ROCNIKY_HLEDANI:
-        # --- KROK A: 2026 ---
+        # 2026
         page.select_option("select#season", label="2026")
         page.wait_for_timeout(500)
         page.fill("input#year", rocnik)
@@ -135,7 +167,7 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
         df_26 = download_pages(page, 2026, only_december=False)
         if not df_26.empty: raw_data.append(df_26)
 
-        # --- KROK B: 2025 ---
+        # 2025
         page.select_option("select#season", label="2025")
         page.wait_for_timeout(1500)
         page.fill("input#year", rocnik)
@@ -153,15 +185,13 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
     full_df = pd.concat(raw_data, ignore_index=True)
     full_df["Cilovy_List"] = full_df.apply(determine_gender, axis=1)
     
-    # Řazení (Výkon) - Pozor, technické disciplíny (Dálka/Výška) mají taky čísla, funguje to stejně
+    # Řazení
     if "Výkon" in full_df.columns:
         full_df["Sort"] = full_df["Výkon"].apply(clean_time)
-        # Pro běhy chceme nejmenší čas (Ascending)
-        # Pro techniky (Dálka, Výška) chceme největší výkon (Descending)
-        # Ale pozor: clean_time vrací float. 
-        # Rozhodování podle disciplíny:
+        # Technické disciplíny (Větší = Lepší)
         if disc_prefix in ["DÁLKA", "VÝŠKA", "KOULE"]:
             full_df = full_df.sort_values(by="Sort", ascending=False)
+        # Běhy (Menší = Lepší)
         else:
             full_df = full_df.sort_values(by="Sort", ascending=True)
         del full_df["Sort"]
@@ -169,18 +199,15 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
     for c in ["Datum_Obj", "Zdroj_Rok"]: 
         if c in full_df.columns: del full_df[c]
 
-    # Uložení do listů (např. "60m_ŽÁCI")
+    # Uložení
     for gender_label in ["ŽÁCI", "ŽÁKYNĚ"]:
-        # Vytvoříme název listu: "60m_ŽÁCI"
         sheet_name = f"{disc_prefix}_{gender_label}"
-        
         data = full_df[full_df["Cilovy_List"] == gender_label].copy()
         del data["Cilovy_List"]
         data = data.fillna("")
         
         if not data.empty:
             try:
-                # Zkusíme otevřít nebo vytvořit list
                 try: ws = spreadsheet.worksheet(sheet_name)
                 except: ws = spreadsheet.add_worksheet(title=sheet_name, rows=1000, cols=20)
                 
@@ -192,7 +219,7 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
             print(f"   ⚠️ {sheet_name}: Prázdné.")
 
 def run():
-    print(f"🚀 START: Hromadný Import - Všechny disciplíny")
+    print(f"🚀 START: Hromadný Import - OPRAVENÉ TŘÍDĚNÍ (Žcm/Žkm)")
 
     creds_json = os.environ.get("GOOGLE_CREDENTIALS")
     if not creds_json:
@@ -204,7 +231,7 @@ def run():
     client = gspread.authorize(creds)
     
     try: spreadsheet = client.open(NAZEV_TABULKY)
-    except: print(f"❌ Tabulka '{NAZEV_TABULKY}' neexistuje! (Vytvořte ji prosím ručně)"); return
+    except: print(f"❌ Tabulka '{NAZEV_TABULKY}' neexistuje!"); return
 
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
@@ -212,7 +239,6 @@ def run():
         page.goto("https://online.atletika.cz/kalendar/rozsirene-hledani/")
         page.wait_for_timeout(3000)
         
-        # Projdeme všechny definované disciplíny
         for prefix, search_text in DISCIPLINY.items():
             process_discipline(page, spreadsheet, prefix, search_text)
             

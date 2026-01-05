@@ -48,10 +48,7 @@ def download_pages(page, rok, only_december=False):
             current_df["Datum_Obj"] = current_df["Datum"].apply(parse_czech_date)
             
             if only_december:
-                # Filtr: Pouze prosinec
                 df_prosinec = current_df[current_df["Datum_Obj"].apply(lambda d: d is not None and d.month == 12)].copy()
-                
-                # Pokud narazíme na měsíc menší než 12 (listopad atd.), končíme
                 if current_df["Datum_Obj"].apply(lambda d: d is not None and d.month < 12).any():
                     if not df_prosinec.empty:
                         df_prosinec["Zdroj_Rok"] = rok 
@@ -64,7 +61,6 @@ def download_pages(page, rok, only_december=False):
                 current_df["Zdroj_Rok"] = rok
                 all_dfs.append(current_df)
             
-            # Další stránka
             next_btn = page.locator("a:text-is('›')").first
             if next_btn.is_visible():
                 next_btn.click()
@@ -77,7 +73,7 @@ def download_pages(page, rok, only_december=False):
     return pd.DataFrame()
 
 def run():
-    print(f"🚀 START: Import (Strategie: 2026 -> Hala -> 60m -> Ročník -> 2025)")
+    print(f"🚀 START: Import (Safe Mode)")
 
     creds_json = os.environ.get("GOOGLE_CREDENTIALS")
     if not creds_json:
@@ -96,17 +92,15 @@ def run():
         page.goto("https://online.atletika.cz/kalendar/rozsirene-hledani/")
         page.wait_for_timeout(3000)
 
-        # --- 1. INICIALIZACE (NASTAVENÍ FILTRŮ NA ROKU 2026) ---
-        print("⚙️ Inicializace filtrů...")
+        # --- 1. INICIALIZACE ---
+        print("⚙️ Inicializace...")
         
-        # A) HALOVÁ (Jako první - klíčové pro rychlost)
-        print("   -> Nastavuji HALOVÁ")
+        # HALOVÁ
         try: page.select_option("select#type", label="Halová")
         except: pass
         page.wait_for_timeout(2000)
 
-        # B) DISCIPLÍNA (Zkusíme v 2026, jinak trik s 2025)
-        print("   -> Nastavuji DISCIPLÍNU (60 m)")
+        # DISCIPLÍNA (Trik s 2025 pokud není v 2026)
         found_val = None
         for opt in page.locator("select#discipline option").all():
             txt = opt.text_content().strip()
@@ -116,7 +110,7 @@ def run():
         if found_val:
             page.select_option("select#discipline", value=found_val)
         else:
-            print("   ⚠️ V 2026 nenalezena. Zkouším rychle 2025 pro načtení...")
+            print("   ⚠️ V 2026 nenalezena. Zkouším 2025...")
             page.select_option("select#season", label="2025")
             page.wait_for_timeout(2000)
             for opt in page.locator("select#discipline option").all():
@@ -124,24 +118,23 @@ def run():
                 if DISCIPLINA_NAZEV.lower() in txt.lower() and "př" not in txt.lower():
                     found_val = opt.get_attribute("value"); break
             if found_val: page.select_option("select#discipline", value=found_val)
-            # Zpět na 2026 pro start cyklu
+            
+            # Návrat na 2026
             page.select_option("select#season", label="2026")
             page.wait_for_timeout(2000)
 
-        # C) KATEGORIE VŠE - VYNECHÁNO (je tam defaultně)
-
         raw_data = []
 
-        # --- 2. CYKLUS PŘES ROČNÍKY ---
+        # --- 2. CYKLUS ---
         for rocnik in ROCNIKY_HLEDANI:
-            print(f"\n👤 Zpracovávám ročník {rocnik}...")
+            print(f"\n👤 Ročník {rocnik}...")
 
-            # --- KROK A: ROK 2026 ---
-            aktualni_sezona = page.eval_on_selector("select#season", "el => el.options[el.selectedIndex].text").strip()
-            if aktualni_sezona != "2026":
-                print("   🔄 Přepínám na 2026...")
-                page.select_option("select#season", label="2026")
-                page.wait_for_timeout(2000)
+            # --- KROK A: 2026 ---
+            # Bezpečné nastavení (žádný eval)
+            page.select_option("select#season", label="2026")
+            # Pokud už tam 2026 je, Playwright nic neudělá. Pokud ne, přepne.
+            # Pro jistotu malá pauza, kdyby došlo k přepnutí
+            page.wait_for_timeout(500) 
 
             print("   📅 2026: Filtruji...")
             page.fill("input#year", rocnik)
@@ -151,17 +144,17 @@ def run():
             df_26 = download_pages(page, 2026, only_december=False)
             if not df_26.empty: raw_data.append(df_26)
 
-            # --- KROK B: ROK 2025 ---
+            # --- KROK B: 2025 ---
             print("   🔄 Přepínám na 2025...")
             page.select_option("select#season", label="2025")
             page.wait_for_timeout(2000)
             
             print("   📅 2025: Filtruji...")
-            page.fill("input#year", rocnik) # Znovu vyplnit (refresh to maže)
+            page.fill("input#year", rocnik)
             page.click("input[type='submit']")
             page.wait_for_timeout(1000)
 
-            df_25 = download_pages(page, 2025, only_december=True) # Jen prosinec
+            df_25 = download_pages(page, 2025, only_december=True)
             if not df_25.empty: raw_data.append(df_25)
 
         browser.close()
@@ -184,7 +177,7 @@ def run():
         for list_name in ["ŽÁCI", "ŽÁKYNĚ"]:
             data = full_df[full_df["Cilovy_List"] == list_name].copy()
             del data["Cilovy_List"]
-            data = data.fillna("") # Fix pro JSON
+            data = data.fillna("")
             
             if not data.empty:
                 try:

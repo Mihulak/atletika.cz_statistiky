@@ -9,7 +9,7 @@ import gspread
 from oauth2client.service_account import ServiceAccountCredentials
 
 # --- KONFIGURACE ---
-NAZEV_TABULKY = "IMPORT - Atletika.cz - 60m - 2011_a_mladší"
+NAZEV_TABULKY = "IMPORT - Atletika.cz"
 DISCIPLINA_NAZEV = "60 m" 
 ROCNIKY_HLEDANI = ["11", "12", "13", "14"] 
 
@@ -192,3 +192,4 @@ def run():
 
 if __name__ == "__main__":
     run()
+

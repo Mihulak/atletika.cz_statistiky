@@ -29,13 +29,13 @@ def clean_time(t):
 def determine_gender(row):
     """
     Rozhodne, zda je to KLUK (ŽÁCI) nebo HOLKA (ŽÁKYNĚ).
-    Hledá klíčová slova kategorií ve sloupci 'Disciplína'.
+    Vychází ze seznamu všech kategorií na Atletika.cz.
     """
     disc_text = str(row.get("Disciplína", "")).upper()
     
-    # 1. Indikátory pro KLUKY (všechny možné varianty)
+    # 1. Seznam pro KLUKY (všechny možné varianty)
     MALE_KEYWORDS = [
-        "/M/", "/MUŽI", "MUŽI", 
+        "/M/", "/MUŽI", "MUŽI", "MUŽI 20-22 LET",
         "/J/", "/JUNIOŘI", "JUNIOŘI",
         "/DCI/", "/DOROSTENCI", "DOROSTENCI",
         "/ŽCI/", "/ŽÁCI", "ŽÁCI",
@@ -43,9 +43,9 @@ def determine_gender(row):
         "/VETERÁNI", "VETERÁNI", "U23M"
     ]
     
-    # 2. Indikátory pro HOLKY
+    # 2. Seznam pro HOLKY (všechny možné varianty)
     FEMALE_KEYWORDS = [
-        "/Ž/", "/ŽENY", "ŽENY", 
+        "/Ž/", "/ŽENY", "ŽENY", "ŽENY 20-22 LET",
         "/JKY/", "/JUNIORKY", "JUNIORKY",
         "/DKY/", "/DOROSTENKY", "DOROSTENKY",
         "/ŽKY/", "/ŽÁKYNĚ", "ŽÁKYNĚ",
@@ -53,7 +53,7 @@ def determine_gender(row):
         "/VETERÁNKY", "VETERÁNKY", "U23Z"
     ]
     
-    # Kontrola
+    # KONTROLA
     for kw in MALE_KEYWORDS:
         if kw in disc_text:
             return "ŽÁCI"
@@ -62,9 +62,7 @@ def determine_gender(row):
         if kw in disc_text:
             return "ŽÁKYNĚ"
             
-    # Default (pokud nenajde nic, většinou jde o překlep v datech nebo chybějící kat.)
-    # V atletice je často default '60 m' bez ničeho bráno spíše jako obecný start.
-    # Pro jistotu dáme ŽÁKYNĚ (nebo můžeme logovat warning)
+    # Default (pokud nenajde nic)
     return "ŽÁKYNĚ"
 
 def get_data_pagination(page, disciplina, rocnik, rok, only_december=False):
@@ -189,7 +187,7 @@ def run():
         browser = p.chromium.launch(headless=True)
         page = browser.new_page()
 
-        # 1. STAHUJEME VŠE (2026 + 2025 prosinec)
+        # 1. STAHUJEME VŠE
         raw_data = []
 
         print("\n--- 2026 (Komplet) ---")
@@ -235,10 +233,11 @@ def run():
                 try:
                     sheet = spreadsheet.worksheet(list_name)
                     sheet.clear()
-                    sheet.update("A1", [sheet_data.columns.tolist()] + sheet_data.values.tolist())
+                    # Opravená syntaxe update()
+                    sheet.update(range_name="A1", values=[sheet_data.columns.tolist()] + sheet_data.values.tolist())
                     print(f"   ✅ {list_name}: Uloženo {len(sheet_data)} řádků.")
-                except:
-                    print(f"   ❌ List '{list_name}' neexistuje.")
+                except Exception as e:
+                    print(f"   ❌ Chyba zápisu '{list_name}': {e}")
             else:
                 print(f"   ⚠️ {list_name}: Žádná data.")
 

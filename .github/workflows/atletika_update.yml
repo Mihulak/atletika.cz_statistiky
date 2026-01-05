@@ -1,1 +1,30 @@
+name: Denní update statistik
 
+on:
+  schedule:
+    # Spustí se každý den v 6:00 ráno UTC
+    - cron: '0 6 * * *'
+  workflow_dispatch:  # umožní ruční spuštění tlačítkem
+
+jobs:
+  scrape-and-update:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Stáhnout kód
+        uses: actions/checkout@v3
+
+      - name: Nastavit Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.9'
+
+      - name: Instalovat knihovny
+        run: |
+          pip install -r requirements.txt
+          playwright install chromium
+
+      - name: Spustit skript
+        env:
+          GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+        run: python main.py

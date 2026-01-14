@@ -11,8 +11,12 @@ from oauth2client.service_account import ServiceAccountCredentials
 # --- KONFIGURACE PRO DOROST (U18) ---
 NAZEV_TABULKY = "IMPORT - Atletika.cz"
 
-# Ročníky pro rok 2026: Dorost (U18) = 2009, 2010
+# Ročníky 2026: Dorost (U18) = 2009, 2010
 ROCNIKY_HLEDANI = ["09", "10"] 
+
+# Datumové omezení
+DATE_FROM = datetime(2025, 12, 1)
+DATE_TO   = datetime(2026, 3, 31)
 
 # Seznam disciplín (Pouze vybrané)
 DISCIPLINY = {
@@ -169,48 +173,78 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
 
     # --- 3. ZPRACOVÁNÍ A ULOŽENÍ ---
     if not raw_data:
-        print(f"   ⚠️ Žádná data pro {disc_prefix}.")
-        return
+        # I když nejsou data, vytvoříme prázdný DataFrame pro založení listů
+        full_df = pd.DataFrame(columns=["Disciplína", "Výkon", "Vítr", "Poř.", "Jméno", "Ročník", "Oddíl", "Místo", "Datum", "Datum_Obj", "Zdroj_Rok"])
+        print(f"   ⚠️ Žádná data stažena pro {disc_prefix}.")
+    else:
+        full_df = pd.concat(raw_data, ignore_index=True)
 
-    full_df = pd.concat(raw_data, ignore_index=True)
-    full_df["Cilovy_List"] = full_df.apply(determine_category, axis=1)
-    
-    # Řazení
-    if "Výkon" in full_df.columns:
-        full_df["Sort"] = full_df["Výkon"].apply(clean_time)
-        if disc_prefix in ["DÁLKA", "VÝŠKA", "KOULE"]:
-            full_df = full_df.sort_values(by="Sort", ascending=False)
+    # Ořez na 1.12.2025–31.3.2026
+    if "Datum_Obj" not in full_df.columns:
+        if "Datum" in full_df.columns:
+            full_df["Datum_Obj"] = full_df["Datum"].apply(parse_czech_date)
         else:
-            full_df = full_df.sort_values(by="Sort", ascending=True)
-        del full_df["Sort"]
-    
-    for c in ["Datum_Obj", "Zdroj_Rok"]: 
-        if c in full_df.columns: del full_df[c]
+            # Pokud je DataFrame prázdný a nemá sloupce
+            full_df["Datum_Obj"] = None
 
-    # Uložení - Pouze kategorie Dorostu
+    # Filtr dat (pokud jsou)
+    if not full_df.empty:
+        print(f"   ℹ️ Staženo řádků: {len(full_df)}")
+        full_df = full_df[full_df["Datum_Obj"].apply(
+            lambda d: (d is not None) and (DATE_FROM <= d <= DATE_TO)
+        )].copy()
+        print(f"   ℹ️ Po filtru data ({DATE_FROM.strftime('%d.%m.%Y')}-{DATE_TO.strftime('%d.%m.%Y')}): {len(full_df)}")
+    
+    # Přidání kategorie
+    if not full_df.empty:
+        full_df["Cilovy_List"] = full_df.apply(determine_category, axis=1)
+        
+        # Řazení
+        if "Výkon" in full_df.columns:
+            full_df["Sort"] = full_df["Výkon"].apply(clean_time)
+            if disc_prefix in ["DÁLKA", "VÝŠKA", "KOULE"]:
+                full_df = full_df.sort_values(by="Sort", ascending=False)
+            else:
+                full_df = full_df.sort_values(by="Sort", ascending=True)
+            del full_df["Sort"]
+        
+        for c in ["Datum_Obj", "Zdroj_Rok"]: 
+            if c in full_df.columns: del full_df[c]
+    else:
+         full_df["Cilovy_List"] = "" # Dummy sloupec
+
+    # Uložení - Pouze kategorie Dorostu (VŽDY ZALOŽÍ LISTY)
     TARGET_CATEGORIES = ["DOROSTENCI", "DOROSTENKY"]
 
     for cat_label in TARGET_CATEGORIES:
         sheet_name = f"{disc_prefix}_{cat_label}"
-        data = full_df[full_df["Cilovy_List"] == cat_label].copy()
         
-        if "Cilovy_List" in data.columns:
-            del data["Cilovy_List"]
+        if not full_df.empty:
+            data = full_df[full_df["Cilovy_List"] == cat_label].copy()
+            if "Cilovy_List" in data.columns: del data["Cilovy_List"]
+            data = data.fillna("")
+        else:
+            data = pd.DataFrame() # Prázdný
+
+        try:
+            try: ws = spreadsheet.worksheet(sheet_name)
+            except: ws = spreadsheet.add_worksheet(title=sheet_name, rows=1000, cols=20)
             
-        data = data.fillna("")
-        
-        if not data.empty:
-            try:
-                try: ws = spreadsheet.worksheet(sheet_name)
-                except: ws = spreadsheet.add_worksheet(title=sheet_name, rows=1000, cols=20)
-                
-                ws.clear()
+            ws.clear()
+            
+            if not data.empty:
                 ws.update(range_name="A1", values=[data.columns.tolist()] + data.values.tolist())
                 print(f"   ✅ Uloženo: {sheet_name} ({len(data)} řádků)")
-            except Exception as e: print(f"   ❌ Chyba zápisu {sheet_name}: {e}")
+            else:
+                # Založíme prázdný list s hlavičkou (pro jistotu, že script běžel)
+                header = ["Disciplína", "Výkon", "Vítr", "Poř.", "Jméno", "Ročník", "Oddíl", "Místo", "Datum"]
+                ws.update(range_name="A1", values=[header])
+                print(f"   ⚠️ {sheet_name}: Prázdné (vytvořen list).")
+
+        except Exception as e: print(f"   ❌ Chyba zápisu {sheet_name}: {e}")
 
 def run():
-    print(f"🚀 START: Import POUZE DOROST (2009-2010)")
+    print(f"🚀 START: Import POUZE DOROST (09-10) | {DATE_FROM.strftime('%d.%m.%Y')} - {DATE_TO.strftime('%d.%m.%Y')}")
 
     creds_json = os.environ.get("GOOGLE_CREDENTIALS")
     if not creds_json:

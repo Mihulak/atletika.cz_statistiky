@@ -50,7 +50,7 @@ def determine_category(row):
         else:
             rocnik = -1
     except:
-        return "NEZAŘAZENO"
+        return f"CHYBA_ROCNIK_{rocnik_str}"
 
     # Pokud to není ročník 09 nebo 10, ignorujeme
     if rocnik not in [9, 10]:
@@ -173,7 +173,6 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
 
     # --- 3. ZPRACOVÁNÍ A ULOŽENÍ ---
     if not raw_data:
-        # I když nejsou data, vytvoříme prázdný DataFrame pro založení listů
         full_df = pd.DataFrame(columns=["Disciplína", "Výkon", "Vítr", "Poř.", "Jméno", "Ročník", "Oddíl", "Místo", "Datum", "Datum_Obj", "Zdroj_Rok"])
         print(f"   ⚠️ Žádná data stažena pro {disc_prefix}.")
     else:
@@ -184,21 +183,30 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
         if "Datum" in full_df.columns:
             full_df["Datum_Obj"] = full_df["Datum"].apply(parse_czech_date)
         else:
-            # Pokud je DataFrame prázdný a nemá sloupce
             full_df["Datum_Obj"] = None
 
-    # Filtr dat (pokud jsou)
     if not full_df.empty:
-        print(f"   ℹ️ Staženo řádků: {len(full_df)}")
+        print(f"   ℹ️ Staženo řádků před filtrem: {len(full_df)}")
         full_df = full_df[full_df["Datum_Obj"].apply(
             lambda d: (d is not None) and (DATE_FROM <= d <= DATE_TO)
         )].copy()
-        print(f"   ℹ️ Po filtru data ({DATE_FROM.strftime('%d.%m.%Y')}-{DATE_TO.strftime('%d.%m.%Y')}): {len(full_df)}")
+        print(f"   ℹ️ Po datovém filtru: {len(full_df)}")
     
-    # Přidání kategorie
+    # Přidání kategorie a DIAGNOSTIKA
     if not full_df.empty:
         full_df["Cilovy_List"] = full_df.apply(determine_category, axis=1)
         
+        # --- DIAGNOSTIKA ---
+        print("\n   🔍 UKÁZKA DAT (prvních 5 řádků):")
+        print(full_df[["Jméno", "Ročník", "Disciplína", "Cilovy_List"]].head(5).to_string())
+        
+        unique_rocniky = full_df["Ročník"].unique()
+        print(f"   🔍 Unikátní ročníky v datech: {unique_rocniky}")
+        
+        unique_kategorie = full_df["Cilovy_List"].unique()
+        print(f"   🔍 Přiřazené kategorie: {unique_kategorie}\n")
+        # -------------------
+
         # Řazení
         if "Výkon" in full_df.columns:
             full_df["Sort"] = full_df["Výkon"].apply(clean_time)
@@ -211,9 +219,9 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
         for c in ["Datum_Obj", "Zdroj_Rok"]: 
             if c in full_df.columns: del full_df[c]
     else:
-         full_df["Cilovy_List"] = "" # Dummy sloupec
+         full_df["Cilovy_List"] = ""
 
-    # Uložení - Pouze kategorie Dorostu (VŽDY ZALOŽÍ LISTY)
+    # Uložení - Pouze kategorie Dorostu
     TARGET_CATEGORIES = ["DOROSTENCI", "DOROSTENKY"]
 
     for cat_label in TARGET_CATEGORIES:
@@ -224,7 +232,7 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
             if "Cilovy_List" in data.columns: del data["Cilovy_List"]
             data = data.fillna("")
         else:
-            data = pd.DataFrame() # Prázdný
+            data = pd.DataFrame()
 
         try:
             try: ws = spreadsheet.worksheet(sheet_name)
@@ -236,7 +244,6 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
                 ws.update(range_name="A1", values=[data.columns.tolist()] + data.values.tolist())
                 print(f"   ✅ Uloženo: {sheet_name} ({len(data)} řádků)")
             else:
-                # Založíme prázdný list s hlavičkou (pro jistotu, že script běžel)
                 header = ["Disciplína", "Výkon", "Vítr", "Poř.", "Jméno", "Ročník", "Oddíl", "Místo", "Datum"]
                 ws.update(range_name="A1", values=[header])
                 print(f"   ⚠️ {sheet_name}: Prázdné (vytvořen list).")

@@ -8,15 +8,17 @@ from playwright.sync_api import sync_playwright
 import gspread
 from oauth2client.service_account import ServiceAccountCredentials
 
-# --- KONFIGURACE ---
+# --- KONFIGURACE PRO DOROST (U18) ---
 NAZEV_TABULKY = "IMPORT - Atletika.cz"
-ROCNIKY_HLEDANI = ["11", "12", "13", "14"] 
 
-# Seznam disciplín
+# Ročníky pro rok 2026: Dorost (U18) = 2009, 2010
+ROCNIKY_HLEDANI = ["09", "10"] 
+
+# Seznam disciplín (Pouze vybrané)
 DISCIPLINY = {
     "60m": "60 m",
-    "150m": "150 m",
-    "300m": "300 m",
+    "200m": "200 m",
+    "400m": "400 m",
     "800m": "800 m",
     "DÁLKA": "Dálka",
     "VÝŠKA": "Výška"
@@ -30,48 +32,41 @@ def clean_time(t):
     try: return float(str(t).replace('=', '').replace(',', '.').strip())
     except: return 999.0
 
-def determine_gender(row):
+def determine_category(row):
     """
-    VYLEPŠENÁ LOGIKA (Oprava '/M'):
-    Toto je ta nová část, která vyřeší Kulíška v dívkách.
-    Přidáno "/M" a další varianty.
+    Určuje kategorii POUZE PRO DOROST (09, 10).
     """
+    rocnik_str = str(row.get("Ročník", "")).strip()
+    try:
+        # Očekáváme formát "09", "10"
+        if len(rocnik_str) == 2:
+            rocnik = int(rocnik_str)
+        elif len(rocnik_str) == 4:
+             rocnik = int(rocnik_str[2:]) 
+        else:
+            rocnik = -1
+    except:
+        return "NEZAŘAZENO"
+
+    # Pokud to není ročník 09 nebo 10, ignorujeme
+    if rocnik not in [9, 10]:
+        return "MIMO_KATEGORII"
+
+    # Určení pohlaví
     disc_text = str(row.get("Disciplína", "")).upper().strip()
+    is_male = False
     
-    # --- KATEGORIE PRO KLUKY ---
     MALE_KEYWORDS = [
-        "ŽCM", "/ŽCM",          # Ml. žáci
-        "ŽCI", "/ŽCI",          # St. žáci
-        "MUŽI", "/MUŽI",        # Muži (dlouhé)
-        "/M", "/M/", "(M)",     # Muži (krátké - OPRAVA)
-        "DCI", "DOROSTENCI",    # Dorostenci
-        "JUNIOŘI", "/J/",       # Junioři
-        "ELEH", "/ELEH",        # Elévové Hoši
-        "U23M", "/U23M"         # U23 Muži
+        "ŽCM", "/ŽCM", "ŽCI", "/ŽCI", "MUŽI", "/MUŽI", "/M", "/M/", "(M)",
+        "DCI", "DOROSTENCI", "JUNIOŘI", "/J/", "U23M", "/U23M"
     ]
     
-    # --- KATEGORIE PRO HOLKY ---
-    FEMALE_KEYWORDS = [
-        "ŽKM", "/ŽKM",          # Ml. žákyně
-        "ŽKY", "/ŽKY",          # St. žákyně
-        "ŽENY", "/Ž/", "/ŽENY", # Ženy (dlouhé)
-        "/Ž", "(Ž)",            # Ženy (krátké)
-        "DKY", "DOROSTENKY",    # Dorostenky
-        "JUNIORKY", "/JKY",     # Juniorky
-        "ELED", "/ELED",        # Elévky Dívky
-        "U23Z", "/U23Z"         # U23 Ženy
-    ]
-
-    # 1. Je to KLUK?
-    for kw in MALE_KEYWORDS: 
-        if kw in disc_text: return "ŽÁCI"
-        
-    # 2. Je to HOLKA?
-    for kw in FEMALE_KEYWORDS: 
-        if kw in disc_text: return "ŽÁKYNĚ"
-
-    # 3. Default
-    return "ŽÁKYNĚ"
+    for kw in MALE_KEYWORDS:
+        if kw in disc_text:
+            is_male = True
+            break
+            
+    return "DOROSTENCI" if is_male else "DOROSTENKY"
 
 def download_pages(page, rok, only_december=False):
     all_dfs = []
@@ -114,7 +109,6 @@ def download_pages(page, rok, only_december=False):
     return pd.DataFrame()
 
 def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
-    # TATO FUNKCE JE VRÁCENA DO PŮVODNÍHO STAVU (NAVIGACE)
     print(f"\n🔹 ZPRACOVÁVÁM: {disc_prefix} (hledám '{disc_search_text}')...")
     
     try: page.select_option("select#type", label="Halová")
@@ -151,7 +145,7 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
 
     raw_data = []
 
-    # --- 2. CYKLUS PŘES ROČNÍKY ---
+    # --- 2. CYKLUS PŘES ROČNÍKY (Pouze 09, 10) ---
     for rocnik in ROCNIKY_HLEDANI:
         # 2026
         page.select_option("select#season", label="2026")
@@ -179,7 +173,7 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
         return
 
     full_df = pd.concat(raw_data, ignore_index=True)
-    full_df["Cilovy_List"] = full_df.apply(determine_gender, axis=1)
+    full_df["Cilovy_List"] = full_df.apply(determine_category, axis=1)
     
     # Řazení
     if "Výkon" in full_df.columns:
@@ -193,11 +187,16 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
     for c in ["Datum_Obj", "Zdroj_Rok"]: 
         if c in full_df.columns: del full_df[c]
 
-    # Uložení
-    for gender_label in ["ŽÁCI", "ŽÁKYNĚ"]:
-        sheet_name = f"{disc_prefix}_{gender_label}"
-        data = full_df[full_df["Cilovy_List"] == gender_label].copy()
-        del data["Cilovy_List"]
+    # Uložení - Pouze kategorie Dorostu
+    TARGET_CATEGORIES = ["DOROSTENCI", "DOROSTENKY"]
+
+    for cat_label in TARGET_CATEGORIES:
+        sheet_name = f"{disc_prefix}_{cat_label}"
+        data = full_df[full_df["Cilovy_List"] == cat_label].copy()
+        
+        if "Cilovy_List" in data.columns:
+            del data["Cilovy_List"]
+            
         data = data.fillna("")
         
         if not data.empty:
@@ -209,11 +208,9 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
                 ws.update(range_name="A1", values=[data.columns.tolist()] + data.values.tolist())
                 print(f"   ✅ Uloženo: {sheet_name} ({len(data)} řádků)")
             except Exception as e: print(f"   ❌ Chyba zápisu {sheet_name}: {e}")
-        else:
-            print(f"   ⚠️ {sheet_name}: Prázdné.")
 
 def run():
-    print(f"🚀 START: Hromadný Import - STABILNÍ VERZE + OPRAVA /M")
+    print(f"🚀 START: Import POUZE DOROST (2009-2010)")
 
     creds_json = os.environ.get("GOOGLE_CREDENTIALS")
     if not creds_json:
@@ -238,7 +235,7 @@ def run():
             
         browser.close()
 
-    print("\n🏁 VŠECHNO HOTOVO.")
+    print("\n🏁 VŠECHNO HOTOVO (DOROST).")
 
 if __name__ == "__main__":
     run()

@@ -10,7 +10,7 @@ from oauth2client.service_account import ServiceAccountCredentials
 
 # --- KONFIGURACE ---
 NAZEV_TABULKY = "IMPORT - Atletika.cz"
-ROCNIKY_HLEDANI = ["09", "10"]  # Přesně dle zadání
+ROCNIKY_HLEDANI = ["09", "10"] 
 
 DISCIPLINY = {
     "60m": "60 m",
@@ -31,33 +31,46 @@ def clean_time(t):
 
 def determine_category(row):
     """
-    Kopie logiky z žáků. Hledá klíčová slova.
+    POUŽITÍ PŘESNÝCH KLÍČOVÝCH SLOV Z ŽACTVA (1:1).
+    To zajistí, že dorostenec běžící za Juniory (/J/) nebo Muže (/M/)
+    bude správně identifikován jako KLUK (DOROSTENEC).
     """
     disc_text = str(row.get("Disciplína", "")).upper().strip()
     
+    # --- KATEGORIE PRO KLUKY (Kompletní seznam z žáků + doplnění /J pro jistotu) ---
     MALE_KEYWORDS = [
-        "ŽCM", "ŽCI",                # Žáci
-        "MUŽI", "/M", "(M)",         # Muži
-        "DCI", "DOROSTENCI", "/DCI", # Dorostenci
-        "JUNIOŘI", "/J", "(J)",      # Junioři
-        "U23M"                       # U23 Muži
+        "ŽCM", "/ŽCM",          # Ml. žáci
+        "ŽCI", "/ŽCI",          # St. žáci
+        "MUŽI", "/MUŽI",        # Muži (dlouhé)
+        "/M", "/M/", "(M)",     # Muži (krátké)
+        "DCI", "DOROSTENCI",    # Dorostenci
+        "/DCI",                 # Dorostenci zkratka
+        "JUNIOŘI", "/J/", "/J", # Junioři (přidáno /J bez lomítka pro jistotu)
+        "ELEH", "/ELEH",        # Elévové Hoši
+        "U23M", "/U23M"         # U23 Muži
     ]
     
+    # --- KATEGORIE PRO HOLKY (Kompletní seznam z žáků) ---
     FEMALE_KEYWORDS = [
-        "ŽKM", "ŽKY",                # Žákyně
-        "ŽENY", "/Ž", "(Ž)",         # Ženy
-        "DKY", "DOROSTENKY",         # Dorostenky
-        "JUNIORKY", "/JKY", "(JKY)", # Juniorky (Anna Cerovská)
-        "U23Z"                       # U23 Ženy
+        "ŽKM", "/ŽKM",          # Ml. žákyně
+        "ŽKY", "/ŽKY",          # St. žákyně
+        "ŽENY", "/Ž/", "/ŽENY", # Ženy (dlouhé)
+        "/Ž", "(Ž)",            # Ženy (krátké)
+        "DKY", "DOROSTENKY",    # Dorostenky
+        "JUNIORKY", "/JKY",     # Juniorky (TADY SE CHYTÍ ANNA CEROVSKÁ)
+        "ELED", "/ELED",        # Elévky Dívky
+        "U23Z", "/U23Z"         # U23 Ženy
     ]
 
+    # 1. Je to KLUK?
     for kw in MALE_KEYWORDS: 
         if kw in disc_text: return "DOROSTENCI"
         
+    # 2. Je to HOLKA?
     for kw in FEMALE_KEYWORDS: 
         if kw in disc_text: return "DOROSTENKY"
 
-    # Default
+    # 3. Default (pokud se nenajde, spadne do holek, nebo by se dalo řešit jinak)
     return "DOROSTENKY"
 
 def download_pages(page, rok, only_december=False):
@@ -77,23 +90,18 @@ def download_pages(page, rok, only_december=False):
             current_df["Datum_Obj"] = current_df["Datum"].apply(parse_czech_date)
             
             if only_december:
-                # Logika pro rok 2025: Bereme jen prosinec.
-                # Pokud narazíme na starší měsíc, končíme (předpoklad řazení dle data/výkonu v čase)
                 df_prosinec = current_df[current_df["Datum_Obj"].apply(lambda d: d is not None and d.month == 12)].copy()
-                
-                # Kontrola, jestli už nejsme v listopadu (pro stopku)
                 if current_df["Datum_Obj"].apply(lambda d: d is not None and d.month < 12).any():
                     if not df_prosinec.empty:
                         df_prosinec["Zdroj_Rok"] = rok 
                         all_dfs.append(df_prosinec)
-                    break # STOP - už jsme v listopadu
+                    break 
                 current_df = df_prosinec
 
             if not current_df.empty:
                 current_df["Zdroj_Rok"] = rok
                 all_dfs.append(current_df)
             
-            # Další stránka
             next_btn = page.locator("a:text-is('›')").first
             if next_btn.is_visible():
                 next_btn.click()
@@ -107,7 +115,7 @@ def download_pages(page, rok, only_december=False):
 def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
     print(f"\n🔹 ZPRACOVÁVÁM: {disc_prefix} (hledám '{disc_search_text}')...")
     
-    # 1. ZMĚNÍM TYP NA HALOVÁ
+    # 1. ZMĚNÍM TYP NA HALOVÁ (Tak jak je to u žáků)
     try: page.select_option("select#type", label="Halová")
     except: pass
     page.wait_for_timeout(1500)
@@ -122,7 +130,7 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
     if found_val:
         page.select_option("select#discipline", value=found_val)
     else:
-        # Fallback na 2025, kdyby nebyla v 2026
+        # Fallback na 2025
         print(f"   ⚠️ '{disc_search_text}' v 2026 nenalezena. Zkouším 2025...")
         page.select_option("select#season", label="2025")
         page.wait_for_timeout(2000)
@@ -131,7 +139,7 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
             if disc_search_text.lower() in txt.lower() and "př" not in txt.lower() and "chůze" not in txt.lower():
                 found_val = opt.get_attribute("value"); break
         if found_val: page.select_option("select#discipline", value=found_val)
-        page.select_option("select#season", label="2026") # Zpět na 2026
+        page.select_option("select#season", label="2026")
         page.wait_for_timeout(2000)
 
     if not found_val:
@@ -145,17 +153,17 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
         # A) Sezóna 2026
         page.select_option("select#season", label="2026")
         page.wait_for_timeout(500)
-        page.fill("input#year", rocnik)     # Zadám "09"
+        page.fill("input#year", rocnik)     # "09" nebo "10"
         page.click("input[type='submit']")  # KLIK FILTRUJ
         page.wait_for_timeout(800)
         
         df_26 = download_pages(page, 2026, only_december=False)
         if not df_26.empty: raw_data.append(df_26)
 
-        # B) Sezóna 2025 (pro prosinec)
+        # B) Sezóna 2025 (prosinec)
         page.select_option("select#season", label="2025")
         page.wait_for_timeout(1500)
-        page.fill("input#year", rocnik)     # Zadám "09" (pro jistotu, kdyby se smazal)
+        page.fill("input#year", rocnik)
         page.click("input[type='submit']")  # KLIK FILTRUJ
         page.wait_for_timeout(800)
 
@@ -210,7 +218,7 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
             print(f"   ⚠️ {sheet_name}: Prázdné.")
 
 def run():
-    print(f"🚀 START: Import DOROST (Robotický styl)")
+    print(f"🚀 START: Import DOROST (1:1 Žákovská logika s HALOVÁ ON)")
 
     creds_json = os.environ.get("GOOGLE_CREDENTIALS")
     if not creds_json:

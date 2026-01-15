@@ -10,16 +10,8 @@ from oauth2client.service_account import ServiceAccountCredentials
 
 # --- KONFIGURACE PRO DOROST (U18) ---
 NAZEV_TABULKY = "IMPORT - Atletika.cz"
-
-# Ročníky pro rok 2026: Dorost (U18) = 2009, 2010
-# Zde musí být ve formátu, jaký vyžaduje web (dvoumístné)
 ROCNIKY_HLEDANI = ["09", "10"]
 
-# Datumové omezení
-DATE_FROM = datetime(2025, 12, 1)
-DATE_TO   = datetime(2026, 3, 31)
-
-# Seznam disciplín
 DISCIPLINY = {
     "60m": "60 m",
     "200m": "200 m",
@@ -37,11 +29,9 @@ def clean_time(t):
     try: return float(str(t).replace('=', '').replace(',', '.').strip())
     except: return 999.0
 
-# KATEGORIE - POUZE PODLE POHLAVÍ (stejná logika jako main.py)
 def determine_category(row):
     disc_text = str(row.get("Disciplína", "")).upper().strip()
     
-    # Rozšířená klíčová slova pro kluky
     MALE_KEYWORDS = [
         "ŽCM", "ŽCI", 
         "MUŽI", "/M", "(M)", 
@@ -72,7 +62,10 @@ def download_pages(page, rok, only_december=False):
             current_df["Datum_Obj"] = current_df["Datum"].apply(parse_czech_date)
             
             if only_december:
+                # Filtr na prosinec
                 df_prosinec = current_df[current_df["Datum_Obj"].apply(lambda d: d is not None and d.month == 12)].copy()
+                
+                # Stopka při nárazu na starší měsíc
                 if current_df["Datum_Obj"].apply(lambda d: d is not None and d.month < 12).any():
                     if not df_prosinec.empty:
                         df_prosinec["Zdroj_Rok"] = rok 
@@ -142,7 +135,7 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
         df_26 = download_pages(page, 2026, only_december=False)
         if not df_26.empty: raw_data.append(df_26)
 
-        # 2025
+        # 2025 (jen prosinec)
         page.select_option("select#season", label="2025")
         page.wait_for_timeout(1500)
         page.fill("input#year", rocnik)
@@ -158,25 +151,12 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
     else:
         full_df = pd.concat(raw_data, ignore_index=True)
 
-    if "Datum_Obj" not in full_df.columns:
-        if "Datum" in full_df.columns:
-            full_df["Datum_Obj"] = full_df["Datum"].apply(parse_czech_date)
-        else:
-            full_df["Datum_Obj"] = None
-
-    # --- FILTRACE A ÚPRAVY ---
-    if not full_df.empty:
-        # 1. Filtr na datum
-        full_df = full_df[full_df["Datum_Obj"].apply(
-            lambda d: (d is not None) and (DATE_FROM <= d <= DATE_TO)
-        )].copy()
-        
-        # 2. Sjednocení formátu ročníku (na "09", "10")
-        rocnik_col = "Roč." if "Roč." in full_df.columns else "Ročník"
-        if rocnik_col in full_df.columns:
-            full_df[rocnik_col] = full_df[rocnik_col].astype(str).apply(
-                lambda x: x.strip().zfill(2)[-2:] if x.strip() else ""
-            )
+    # Čištění ročníku (na "09", "10") - užitečné pro hezký výstup
+    rocnik_col = "Roč." if "Roč." in full_df.columns else "Ročník"
+    if rocnik_col in full_df.columns:
+        full_df[rocnik_col] = full_df[rocnik_col].astype(str).apply(
+            lambda x: x.strip().zfill(2)[-2:] if x.strip() else ""
+        )
 
     # Aplikace kategorie
     if not full_df.empty:
@@ -225,7 +205,7 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
         except Exception as e: print(f"   ❌ Chyba zápisu {sheet_name}: {e}")
 
 def run():
-    print(f"🚀 START: Import POUZE DOROST (09-10) | {DATE_FROM.strftime('%d.%m.%Y')} - {DATE_TO.strftime('%d.%m.%Y')}")
+    print(f"🚀 START: Import POUZE DOROST (09-10) | HALA 2026 + PROSINEC 2025")
 
     creds_json = os.environ.get("GOOGLE_CREDENTIALS")
     if not creds_json:

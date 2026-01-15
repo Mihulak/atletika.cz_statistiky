@@ -64,8 +64,11 @@ def determine_category(row):
     is_male = False
     
     MALE_KEYWORDS = [
-        "ŽCM", "/ŽCM", "ŽCI", "/ŽCI", "MUŽI", "/MUŽI", "/M", "/M/", "(M)",
-        "DCI", "DOROSTENCI", "JUNIOŘI", "/J/", "U23M", "/U23M"
+        "ŽCM", "/ŽCM", "ŽCI", "/ŽCI", "MUŽI", "/MUŽI", 
+        "/M", "/M/", "(M)", 
+        "DCI", "DOROSTENCI", "/DCI", 
+        "JUNIOŘI", "/J/", "/J",      # Přidáno "/J"
+        "U23M", "/U23M"
     ]
     
     for kw in MALE_KEYWORDS:

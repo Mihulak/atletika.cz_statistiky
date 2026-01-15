@@ -19,7 +19,8 @@ DISCIPLINY = {
     "400m": "400 m",
     "800m": "800 m",
     "DÁLKA": "Dálka",
-    "VÝŠKA": "Výška"
+    "VÝŠKA": "Výška",
+    "TROJSKOK": "Trojskok"  # <--- PŘIDÁNO
 }
 
 def parse_czech_date(date_str):
@@ -38,32 +39,24 @@ def determine_category(row):
     disc_text = str(row.get("Disciplína", "")).upper().strip()
     
     # 1. Hledání dlouhých názvů (bezpečná slova, která se nepletou)
-    # Pokud tam je napsáno celé slovo, má přednost.
     if "DOROSTENKY" in disc_text or "JUNIORKY" in disc_text or "ŽENY" in disc_text or "ŽKY" in disc_text:
         return "DOROSTENKY"
     if "DOROSTENCI" in disc_text or "JUNIOŘI" in disc_text or "MUŽI" in disc_text or "ŽCI" in disc_text:
         return "DOROSTENCI"
 
     # 2. PŘÍSNÁ LOGIKA ZKRATEK (REGEX)
-    # Hledáme vzor: (lomítko) + ZKRATKA + (lomítko NEBO konec textu)
-    # Tím pádem "/J" v "/Jky" nebude odpovídat, protože za "J" následuje "k", ne lomítko.
-
-    # --- KATEGORIE PRO HOLKY (Musí být kontrolovány, zda tam nejsou) ---
-    # Zkratky: Ž (Ženy), Jky (Juniorky), Dky (Dorostenky), Žky (St. žákyně), Žkm (Ml. žákyně), U23Z, Eled
-    # regex r"/ZKRATKA(/|$)" znamená: Hledej /ZKRATKA následované / nebo koncem řádku.
-    female_regex = r"/(Ž|JKY|DKY|ŽKY|ŽKM|U23Z|ELED)(/|$)"
     
+    # --- KATEGORIE PRO HOLKY ---
+    female_regex = r"/(Ž|JKY|DKY|ŽKY|ŽKM|U23Z|ELED)(/|$)"
     if re.search(female_regex, disc_text):
         return "DOROSTENKY"
 
     # --- KATEGORIE PRO KLUKY ---
-    # Zkratky: M (Muži), J (Junioři), Dci (Dorostenci), Žci (St. žáci), Žcm (Ml. žáci), U23M, Eleh
     male_regex = r"/(M|J|DCI|ŽCI|ŽCM|U23M|ELEH)(/|$)"
-    
     if re.search(male_regex, disc_text):
         return "DOROSTENCI"
     
-    # Speciální případ závorek (M) nebo (Ž) - občas se vyskytuje
+    # Speciální případ závorek
     if "(Ž)" in disc_text: return "DOROSTENKY"
     if "(M)" in disc_text: return "DOROSTENCI"
 
@@ -185,7 +178,8 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
     
     if "Výkon" in full_df.columns:
         full_df["Sort"] = full_df["Výkon"].apply(clean_time)
-        if disc_prefix in ["DÁLKA", "VÝŠKA", "KOULE"]:
+        # PŘIDÁN TROJSKOK DO SESTUPNÉHO ŘAZENÍ
+        if disc_prefix in ["DÁLKA", "VÝŠKA", "KOULE", "TROJSKOK"]:
             full_df = full_df.sort_values(by="Sort", ascending=False)
         else:
             full_df = full_df.sort_values(by="Sort", ascending=True)
@@ -214,7 +208,7 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
             print(f"   ⚠️ {sheet_name}: Prázdné.")
 
 def run():
-    print(f"🚀 START: Import DOROST (Regex Fix J vs Jky)")
+    print(f"🚀 START: Import DOROST (Regex Fix + TROJSKOK)")
 
     creds_json = os.environ.get("GOOGLE_CREDENTIALS")
     if not creds_json:

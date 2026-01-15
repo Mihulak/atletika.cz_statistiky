@@ -47,7 +47,8 @@ def determine_category(row):
 
 def download_pages(page, rok, only_december=False):
     all_dfs = []
-    page_num = 1
+    page_num = 0  # Počítadlo stránek
+    
     while True:
         try:
             content = page.content()
@@ -58,14 +59,14 @@ def download_pages(page, rok, only_december=False):
                     current_df = t; break
             
             if current_df is None or current_df.empty: break 
+            
+            # Máme platnou stránku, zvýšíme počítadlo
+            page_num += 1
 
             current_df["Datum_Obj"] = current_df["Datum"].apply(parse_czech_date)
             
             if only_december:
-                # Filtr na prosinec
                 df_prosinec = current_df[current_df["Datum_Obj"].apply(lambda d: d is not None and d.month == 12)].copy()
-                
-                # Stopka při nárazu na starší měsíc
                 if current_df["Datum_Obj"].apply(lambda d: d is not None and d.month < 12).any():
                     if not df_prosinec.empty:
                         df_prosinec["Zdroj_Rok"] = rok 
@@ -81,12 +82,12 @@ def download_pages(page, rok, only_december=False):
             if next_btn.is_visible():
                 next_btn.click()
                 page.wait_for_timeout(500)
-                page_num += 1
             else: break
         except: break
 
-    if all_dfs: return pd.concat(all_dfs, ignore_index=True)
-    return pd.DataFrame()
+    # Vrátíme DataFrame i počet stránek
+    final_df = pd.concat(all_dfs, ignore_index=True) if all_dfs else pd.DataFrame()
+    return final_df, page_num
 
 def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
     print(f"\n🔹 ZPRACOVÁVÁM: {disc_prefix} (hledám '{disc_search_text}')...")
@@ -132,17 +133,19 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
         page.click("input[type='submit']")
         page.wait_for_timeout(800)
         
-        df_26 = download_pages(page, 2026, only_december=False)
+        df_26, pages_26 = download_pages(page, 2026, only_december=False)
+        print(f"   ℹ️ Ročník {rocnik} (2026): staženo {pages_26} stránek.")
         if not df_26.empty: raw_data.append(df_26)
 
-        # 2025 (jen prosinec)
+        # 2025
         page.select_option("select#season", label="2025")
         page.wait_for_timeout(1500)
         page.fill("input#year", rocnik)
         page.click("input[type='submit']")
         page.wait_for_timeout(800)
 
-        df_25 = download_pages(page, 2025, only_december=True)
+        df_25, pages_25 = download_pages(page, 2025, only_december=True)
+        print(f"   ℹ️ Ročník {rocnik} (2025): staženo {pages_25} stránek.")
         if not df_25.empty: raw_data.append(df_25)
 
     if not raw_data:
@@ -151,7 +154,13 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
     else:
         full_df = pd.concat(raw_data, ignore_index=True)
 
-    # Čištění ročníku (na "09", "10") - užitečné pro hezký výstup
+    if "Datum_Obj" not in full_df.columns:
+        if "Datum" in full_df.columns:
+            full_df["Datum_Obj"] = full_df["Datum"].apply(parse_czech_date)
+        else:
+            full_df["Datum_Obj"] = None
+
+    # Čištění ročníku
     rocnik_col = "Roč." if "Roč." in full_df.columns else "Ročník"
     if rocnik_col in full_df.columns:
         full_df[rocnik_col] = full_df[rocnik_col].astype(str).apply(

@@ -11,7 +11,7 @@ from oauth2client.service_account import ServiceAccountCredentials
 
 # --- KONFIGURACE ---
 NAZEV_TABULKY = "IMPORT - Atletika.cz"
-ROCNIKY_HLEDANI = ["09", "10"] 
+ROCNIKY_HLEDANI = ["07", "08"]  # <--- ZMĚNA NA JUNIORY (2007, 2008)
 
 DISCIPLINY = {
     "60m": "60 m",
@@ -20,7 +20,7 @@ DISCIPLINY = {
     "800m": "800 m",
     "DÁLKA": "Dálka",
     "VÝŠKA": "Výška",
-    "TROJSKOK": "Trojskok"  # <--- PŘIDÁNO
+    "TROJSKOK": "Trojskok"
 }
 
 def parse_czech_date(date_str):
@@ -33,35 +33,38 @@ def clean_time(t):
 
 def determine_category(row):
     """
-    LOGIKA: Používá REGEX pro přesnou shodu kategorie mezi lomítky.
-    Zajistí, že "/J" (Junior) se nechytí uvnitř "/Jky" (Juniorky).
+    LOGIKA PRO JUNIORY:
+    Stále používá REGEX pro bezpečné rozlišení pohlaví.
+    Vrací "JUNIOŘI" nebo "JUNIORKY".
     """
     disc_text = str(row.get("Disciplína", "")).upper().strip()
     
-    # 1. Hledání dlouhých názvů (bezpečná slova, která se nepletou)
+    # 1. Hledání dlouhých názvů (bezpečná slova)
     if "DOROSTENKY" in disc_text or "JUNIORKY" in disc_text or "ŽENY" in disc_text or "ŽKY" in disc_text:
-        return "DOROSTENKY"
+        return "JUNIORKY"
     if "DOROSTENCI" in disc_text or "JUNIOŘI" in disc_text or "MUŽI" in disc_text or "ŽCI" in disc_text:
-        return "DOROSTENCI"
+        return "JUNIOŘI"
 
     # 2. PŘÍSNÁ LOGIKA ZKRATEK (REGEX)
     
     # --- KATEGORIE PRO HOLKY ---
+    # Pokud najdeme znaky ženské kategorie, je to Juniorka (protože ročník je 07/08)
     female_regex = r"/(Ž|JKY|DKY|ŽKY|ŽKM|U23Z|ELED)(/|$)"
     if re.search(female_regex, disc_text):
-        return "DOROSTENKY"
+        return "JUNIORKY"
 
     # --- KATEGORIE PRO KLUKY ---
+    # Pokud najdeme znaky mužské kategorie (včetně M, J), je to Junior (protože ročník je 07/08)
     male_regex = r"/(M|J|DCI|ŽCI|ŽCM|U23M|ELEH)(/|$)"
     if re.search(male_regex, disc_text):
-        return "DOROSTENCI"
+        return "JUNIOŘI"
     
     # Speciální případ závorek
-    if "(Ž)" in disc_text: return "DOROSTENKY"
-    if "(M)" in disc_text: return "DOROSTENCI"
+    if "(Ž)" in disc_text: return "JUNIORKY"
+    if "(M)" in disc_text: return "JUNIOŘI"
 
     # 3. Default (safety net)
-    return "DOROSTENKY"
+    return "JUNIORKY"
 
 def download_pages(page, rok, only_december=False):
     all_dfs = []
@@ -178,7 +181,7 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
     
     if "Výkon" in full_df.columns:
         full_df["Sort"] = full_df["Výkon"].apply(clean_time)
-        # PŘIDÁN TROJSKOK DO SESTUPNÉHO ŘAZENÍ
+        # Sestupné řazení pro techniky
         if disc_prefix in ["DÁLKA", "VÝŠKA", "KOULE", "TROJSKOK"]:
             full_df = full_df.sort_values(by="Sort", ascending=False)
         else:
@@ -188,8 +191,8 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
     for c in ["Datum_Obj", "Zdroj_Rok"]: 
         if c in full_df.columns: del full_df[c]
 
-    # Uložení
-    for gender_label in ["DOROSTENCI", "DOROSTENKY"]:
+    # Uložení - Ukládáme JUNIOŘI i JUNIORKY (pro bezpečnost logiky)
+    for gender_label in ["JUNIOŘI", "JUNIORKY"]:
         sheet_name = f"{disc_prefix}_{gender_label}"
         data = full_df[full_df["Cilovy_List"] == gender_label].copy()
         del data["Cilovy_List"]
@@ -208,7 +211,7 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
             print(f"   ⚠️ {sheet_name}: Prázdné.")
 
 def run():
-    print(f"🚀 START: Import DOROST (Regex Fix + TROJSKOK)")
+    print(f"🚀 START: Import JUNIORS (07/08) - Regex Fix + Trojskok")
 
     creds_json = os.environ.get("GOOGLE_CREDENTIALS")
     if not creds_json:

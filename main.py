@@ -2,6 +2,7 @@ import os
 import json
 import time
 import io
+import re
 import pandas as pd
 from datetime import datetime
 from playwright.sync_api import sync_playwright
@@ -32,50 +33,41 @@ def clean_time(t):
 
 def determine_gender(row):
     """
-    VYLEPŠENÁ LOGIKA (Oprava '/M'):
-    Toto je ta nová část, která vyřeší Kulíška v dívkách.
-    Přidáno "/M" a další varianty.
+    BEZPEČNÁ LOGIKA S REGEXEM (Stejná jako u Dorostu).
+    Zajistí, že se kategorie nepletou (např. /M vs /ŽKM nebo /J vs /Jky).
+    Vrací "ŽÁCI" nebo "ŽÁKYNĚ".
     """
     disc_text = str(row.get("Disciplína", "")).upper().strip()
     
-    # --- KATEGORIE PRO KLUKY ---
-    MALE_KEYWORDS = [
-        "ŽCM", "/ŽCM",          # Ml. žáci
-        "ŽCI", "/ŽCI",          # St. žáci
-        "MUŽI", "/MUŽI",        # Muži (dlouhé)
-        "/M", "/M/", "(M)",     # Muži (krátké - OPRAVA)
-        "DCI", "DOROSTENCI",    # Dorostenci
-        "JUNIOŘI", "/J/",       # Junioři
-        "ELEH", "/ELEH",        # Elévové Hoši
-        "U23M", "/U23M"         # U23 Muži
-    ]
+    # 1. Hledání celých slov (bezpečná)
+    if "DOROSTENKY" in disc_text or "JUNIORKY" in disc_text or "ŽENY" in disc_text or "ŽKY" in disc_text:
+        return "ŽÁKYNĚ"
+    if "DOROSTENCI" in disc_text or "JUNIOŘI" in disc_text or "MUŽI" in disc_text or "ŽCI" in disc_text:
+        return "ŽÁCI"
+
+    # 2. PŘÍSNÁ LOGIKA ZKRATEK (REGEX)
+    # Hledá zkratku ohraničenou lomítkem nebo koncem řádku.
     
     # --- KATEGORIE PRO HOLKY ---
-    FEMALE_KEYWORDS = [
-        "ŽKM", "/ŽKM",          # Ml. žákyně
-        "ŽKY", "/ŽKY",          # St. žákyně
-        "ŽENY", "/Ž/", "/ŽENY", # Ženy (dlouhé)
-        "/Ž", "(Ž)",            # Ženy (krátké)
-        "DKY", "DOROSTENKY",    # Dorostenky
-        "JUNIORKY", "/JKY",     # Juniorky
-        "ELED", "/ELED",        # Elévky Dívky
-        "U23Z", "/U23Z"         # U23 Ženy
-    ]
+    female_regex = r"/(Ž|JKY|DKY|ŽKY|ŽKM|U23Z|ELED)(/|$)"
+    if re.search(female_regex, disc_text):
+        return "ŽÁKYNĚ"
 
-    # 1. Je to KLUK?
-    for kw in MALE_KEYWORDS: 
-        if kw in disc_text: return "ŽÁCI"
-        
-    # 2. Je to HOLKA?
-    for kw in FEMALE_KEYWORDS: 
-        if kw in disc_text: return "ŽÁKYNĚ"
+    # --- KATEGORIE PRO KLUKY ---
+    male_regex = r"/(M|J|DCI|ŽCI|ŽCM|U23M|ELEH)(/|$)"
+    if re.search(male_regex, disc_text):
+        return "ŽÁCI"
+    
+    # Speciální případ závorek
+    if "(Ž)" in disc_text: return "ŽÁKYNĚ"
+    if "(M)" in disc_text: return "ŽÁCI"
 
     # 3. Default
     return "ŽÁKYNĚ"
 
 def download_pages(page, rok, only_december=False):
     all_dfs = []
-    page_num = 1
+    
     while True:
         try:
             content = page.content()
@@ -106,7 +98,6 @@ def download_pages(page, rok, only_december=False):
             if next_btn.is_visible():
                 next_btn.click()
                 page.wait_for_timeout(500)
-                page_num += 1
             else: break
         except: break
 
@@ -114,12 +105,12 @@ def download_pages(page, rok, only_december=False):
     return pd.DataFrame()
 
 def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
-    # TATO FUNKCE JE VRÁCENA DO PŮVODNÍHO STAVU (NAVIGACE)
     print(f"\n🔹 ZPRACOVÁVÁM: {disc_prefix} (hledám '{disc_search_text}')...")
     
+    # 1. NASTAVENÍ FILTRU
     try: page.select_option("select#type", label="Halová")
     except: pass
-    page.wait_for_timeout(1500)
+    page.wait_for_timeout(1000)
 
     found_val = None
     
@@ -213,7 +204,7 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
             print(f"   ⚠️ {sheet_name}: Prázdné.")
 
 def run():
-    print(f"🚀 START: Hromadný Import - STABILNÍ VERZE + OPRAVA /M")
+    print(f"🚀 START: Hromadný Import - ŽACTVO (Regex Safe)")
 
     creds_json = os.environ.get("GOOGLE_CREDENTIALS")
     if not creds_json:

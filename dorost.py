@@ -36,7 +36,6 @@ def determine_category(row):
     """
     disc_text = str(row.get("Disciplína", "")).upper().strip()
     
-    # --- KATEGORIE PRO KLUKY ---
     MALE_KEYWORDS = [
         "ŽCM", "ŽCI",                # Žáci
         "MUŽI", "/M", "(M)",         # Muži
@@ -45,7 +44,6 @@ def determine_category(row):
         "U23M"                       # U23 Muži
     ]
     
-    # --- KATEGORIE PRO HOLKY ---
     FEMALE_KEYWORDS = [
         "ŽKM", "ŽKY",                # Žákyně
         "ŽENY", "/Ž", "(Ž)",         # Ženy
@@ -54,15 +52,12 @@ def determine_category(row):
         "U23Z"                       # U23 Ženy
     ]
 
-    # 1. Je to KLUK?
     for kw in MALE_KEYWORDS: 
         if kw in disc_text: return "DOROSTENCI"
         
-    # 2. Je to HOLKA?
     for kw in FEMALE_KEYWORDS: 
         if kw in disc_text: return "DOROSTENKY"
 
-    # 3. Default
     return "DOROSTENKY"
 
 def download_pages(page, rok, only_december=False):
@@ -114,7 +109,6 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
 
     found_val = None
     
-    # Hledáme v aktuálním roce (2026)
     for opt in page.locator("select#discipline option").all():
         txt = opt.text_content().strip()
         if disc_search_text.lower() in txt.lower() and "př" not in txt.lower() and "chůze" not in txt.lower():
@@ -132,7 +126,6 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
                 found_val = opt.get_attribute("value"); break
         if found_val: page.select_option("select#discipline", value=found_val)
         
-        # Návrat na 2026
         page.select_option("select#season", label="2026")
         page.wait_for_timeout(2000)
 
@@ -170,6 +163,16 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
         return
 
     full_df = pd.concat(raw_data, ignore_index=True)
+    
+    # --- NOVÉ: Sjednocení formátu ročníku na "09", "10" ---
+    # Najde sloupec (Roč. nebo Ročník) a vezme poslední 2 znaky
+    rocnik_col = "Roč." if "Roč." in full_df.columns else "Ročník"
+    if rocnik_col in full_df.columns:
+        full_df[rocnik_col] = full_df[rocnik_col].astype(str).apply(
+            lambda x: x.strip().zfill(2)[-2:] if x.strip() else ""
+        )
+    # -----------------------------------------------------
+
     full_df["Cilovy_List"] = full_df.apply(determine_category, axis=1)
     
     # Řazení
@@ -204,7 +207,7 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
             print(f"   ⚠️ {sheet_name}: Prázdné.")
 
 def run():
-    print(f"🚀 START: Import DOROST (kopie funkčního řešení ŽÁCI)")
+    print(f"🚀 START: Import DOROST (kopie ŽÁCI + format ročníku)")
 
     creds_json = os.environ.get("GOOGLE_CREDENTIALS")
     if not creds_json:

@@ -18,7 +18,7 @@ ROCNIKY_HLEDANI = ["09", "10"]
 DATE_FROM = datetime(2025, 12, 1)
 DATE_TO   = datetime(2026, 3, 31)
 
-# Seznam disciplín (Pouze vybrané pro dorost)
+# Seznam disciplín
 DISCIPLINY = {
     "60m": "60 m",
     "200m": "200 m",
@@ -36,47 +36,29 @@ def clean_time(t):
     try: return float(str(t).replace('=', '').replace(',', '.').strip())
     except: return 999.0
 
-# PŘEPSANÁ FUNKCE PRO KATEGORIE DOROSTU
+# PŘEVZATÁ A UPRAVENÁ FUNKCE Z ŽÁKŮ (Bez kontroly ročníku)
 def determine_category(row):
     """
-    Určuje kategorii POUZE PRO DOROST (09, 10).
-    Robustní vůči názvu sloupce 'Ročník' vs 'Roč.'
+    Rozděluje na DOROSTENCI / DOROSTENKY pouze podle disciplíny.
+    Spoléháme na to, že data jsou už filtrována při stahování (ročníky 09, 10).
     """
-    # 1. Zjistit ročník (řeší různé názvy sloupců)
-    rocnik_val = row.get("Roč.") if "Roč." in row else row.get("Ročník", "")
-    rocnik_str = str(rocnik_val).strip()
-    
-    try:
-        if len(rocnik_str) == 2:
-            rocnik = int(rocnik_str)
-        elif len(rocnik_str) == 4:
-             rocnik = int(rocnik_str[2:]) 
-        else:
-            rocnik = -1
-    except:
-        return "NEZAŘAZENO"
-
-    if rocnik not in [9, 10]:
-        return "MIMO_KATEGORII"
-
-    # 2. Určení pohlaví
     disc_text = str(row.get("Disciplína", "")).upper().strip()
-    is_male = False
     
+    # Klíčová slova pro kluky (převzato a doplněno o J/DCI)
     MALE_KEYWORDS = [
-        "ŽCM", "/ŽCM", "ŽCI", "/ŽCI", "MUŽI", "/MUŽI", 
-        "/M", "/M/", "(M)", 
+        "ŽCM", "ŽCI", 
+        "MUŽI", "/M", "(M)", 
         "DCI", "DOROSTENCI", "/DCI", 
-        "JUNIOŘI", "/J/", "/J",      # Přidáno "/J"
-        "U23M", "/U23M"
+        "JUNIOŘI", "/J", "(J)",  
+        "U23M"
     ]
     
-    for kw in MALE_KEYWORDS:
-        if kw in disc_text:
-            is_male = True
-            break
-            
-    return "DOROSTENCI" if is_male else "DOROSTENKY"
+    # 1. Je to KLUK?
+    for kw in MALE_KEYWORDS: 
+        if kw in disc_text: return "DOROSTENCI"
+        
+    # 2. Jinak je to HOLKA
+    return "DOROSTENKY"
 
 def download_pages(page, rok, only_december=False):
     all_dfs = []
@@ -155,7 +137,7 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
 
     raw_data = []
 
-    # --- 2. CYKLUS PŘES ROČNÍKY ---
+    # --- 2. CYKLUS PŘES ROČNÍKY (Tady se děje hlavní filtrace) ---
     for rocnik in ROCNIKY_HLEDANI:
         # 2026
         page.select_option("select#season", label="2026")
@@ -179,26 +161,25 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
 
     # --- 3. ZPRACOVÁNÍ A ULOŽENÍ ---
     if not raw_data:
-        # Pokud nejsou data, vytvoříme aspoň prázdné listy (aby byly v tabulce)
         full_df = pd.DataFrame(columns=["Disciplína", "Výkon", "Vítr", "Poř.", "Jméno", "Roč.", "Oddíl", "Místo", "Datum"])
-        print(f"   ⚠️ Žádná data stažena pro {disc_prefix} (vytvořím prázdné listy).")
+        print(f"   ⚠️ Žádná data stažena pro {disc_prefix}.")
     else:
         full_df = pd.concat(raw_data, ignore_index=True)
 
-    # Pokud nemáme Datum_Obj (např. prázdná tabulka), zkusíme doplnit
+    # Doplnění Datum_Obj
     if "Datum_Obj" not in full_df.columns:
         if "Datum" in full_df.columns:
             full_df["Datum_Obj"] = full_df["Datum"].apply(parse_czech_date)
         else:
             full_df["Datum_Obj"] = None
 
-    # --- FILTR NA OBDOBÍ ---
+    # Filtr na období
     if not full_df.empty:
         full_df = full_df[full_df["Datum_Obj"].apply(
             lambda d: (d is not None) and (DATE_FROM <= d <= DATE_TO)
         )].copy()
     
-    # Aplikace kategorie
+    # Aplikace kategorie (teď už bez kontroly ročníku, jen podle pohlaví)
     if not full_df.empty:
         full_df["Cilovy_List"] = full_df.apply(determine_category, axis=1)
         
@@ -216,7 +197,7 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
     else:
         full_df["Cilovy_List"] = ""
 
-    # Uložení - Pouze kategorie Dorostu
+    # Uložení
     TARGET_CATEGORIES = ["DOROSTENCI", "DOROSTENKY"]
 
     for cat_label in TARGET_CATEGORIES:
@@ -238,12 +219,10 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
                 ws.update(range_name="A1", values=[data.columns.tolist()] + data.values.tolist())
                 print(f"   ✅ Uloženo: {sheet_name} ({len(data)} řádků)")
             else:
-                # Hlavička pro prázdný list
                 cols = full_df.columns.tolist() if not full_df.empty else ["Disciplína", "Výkon", "Vítr", "Poř.", "Jméno", "Roč.", "Oddíl", "Místo", "Datum"]
                 if "Cilovy_List" in cols: cols.remove("Cilovy_List")
-                
                 ws.update(range_name="A1", values=[cols])
-                print(f"   ⚠️ {sheet_name}: Prázdné (vytvořen list).")
+                print(f"   ⚠️ {sheet_name}: Prázdné.")
 
         except Exception as e: print(f"   ❌ Chyba zápisu {sheet_name}: {e}")
 

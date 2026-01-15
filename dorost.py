@@ -164,14 +164,12 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
 
     full_df = pd.concat(raw_data, ignore_index=True)
     
-    # --- NOVÉ: Sjednocení formátu ročníku na "09", "10" ---
-    # Najde sloupec (Roč. nebo Ročník) a vezme poslední 2 znaky
+    # Sjednocení formátu ročníku (na "09", "10")
     rocnik_col = "Roč." if "Roč." in full_df.columns else "Ročník"
     if rocnik_col in full_df.columns:
         full_df[rocnik_col] = full_df[rocnik_col].astype(str).apply(
             lambda x: x.strip().zfill(2)[-2:] if x.strip() else ""
         )
-    # -----------------------------------------------------
 
     full_df["Cilovy_List"] = full_df.apply(determine_category, axis=1)
     
@@ -207,7 +205,7 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
             print(f"   ⚠️ {sheet_name}: Prázdné.")
 
 def run():
-    print(f"🚀 START: Import DOROST (kopie ŽÁCI + format ročníku)")
+    print(f"🚀 START: Import DOROST (kopie funkčního řešení ŽÁCI)")
 
     creds_json = os.environ.get("GOOGLE_CREDENTIALS")
     if not creds_json:

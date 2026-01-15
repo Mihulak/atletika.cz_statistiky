@@ -30,61 +30,35 @@ def clean_time(t):
     except: return 999.0
 
 def determine_category(row):
-    """
-    LOGIKA: 
-    1. Filtr na webu (ročníky 09, 10) už vybral správné lidi (Dorostence).
-    2. Tato funkce jen určuje POHLAVÍ (Kluk/Holka) podle názvu disciplíny.
-    3. Proto obsahuje KOMPLETNÍ seznam všech kategorií (od přípravek po muže),
-       aby se chytil i dorostenec, který běžel závod "Mužů" nebo "Žáků".
-    """
     disc_text = str(row.get("Disciplína", "")).upper().strip()
     
-    # --- KATEGORIE PRO KLUKY (Kompletní) ---
-    # Hledáme varianty s lomítky (/M i /M/), aby se nepletly (např. M vs ŽKM)
+    # --- DEFINICE (včetně lomítek uprostřed i na konci) ---
     MALE_KEYWORDS = [
-        # Muži
         "/M/", "/M", "MUŽI", "(M)",
-        # Junioři
         "/J/", "/J", "JUNIOŘI", 
-        # Dorostenci
         "/DCI/", "/DCI", "DOROSTENCI", "DCI",
-        # Starší žáci
         "/ŽCI/", "/ŽCI", "ŽCI",
-        # Mladší žáci
         "/ŽCM/", "/ŽCM", "ŽCM",
-        # U23
         "/U23M/", "/U23M", "U23M",
-        # Elévové
         "/ELEH/", "/ELEH", "ELEH"
     ]
     
-    # --- KATEGORIE PRO HOLKY (Kompletní) ---
     FEMALE_KEYWORDS = [
-        # Ženy
         "/Ž/", "/Ž", "/ŽENY/", "/ŽENY", "ŽENY", "(Ž)",
-        # Juniorky
         "/JKY/", "/JKY", "JUNIORKY",
-        # Dorostenky
         "/DKY/", "/DKY", "DOROSTENKY", "DKY",
-        # Starší žákyně
         "/ŽKY/", "/ŽKY", "ŽKY",
-        # Mladší žákyně
         "/ŽKM/", "/ŽKM", "ŽKM",
-        # U23
         "/U23Z/", "/U23Z", "U23Z",
-        # Elévky
         "/ELED/", "/ELED", "ELED"
     ]
 
-    # 1. Je to KLUK?
     for kw in MALE_KEYWORDS: 
         if kw in disc_text: return "DOROSTENCI"
         
-    # 2. Je to HOLKA?
     for kw in FEMALE_KEYWORDS: 
         if kw in disc_text: return "DOROSTENKY"
 
-    # 3. Default (pokud se nepodaří určit, spadne do holek - safety net)
     return "DOROSTENKY"
 
 def download_pages(page, rok, only_december=False):
@@ -129,12 +103,12 @@ def download_pages(page, rok, only_december=False):
 def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
     print(f"\n🔹 ZPRACOVÁVÁM: {disc_prefix} (hledám '{disc_search_text}')...")
     
-    # 1. ZMĚNÍM TYP NA HALOVÁ
+    # 1. NASTAVENÍ FILTRU
     try: page.select_option("select#type", label="Halová")
     except: pass
-    page.wait_for_timeout(1500)
+    page.wait_for_timeout(1000)
 
-    # 2. VYBERU DISCIPLÍNU
+    # 2. VÝBĚR DISCIPLÍNY
     found_val = None
     for opt in page.locator("select#discipline option").all():
         txt = opt.text_content().strip()
@@ -144,27 +118,24 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
     if found_val:
         page.select_option("select#discipline", value=found_val)
     else:
-        # Fallback na 2025
-        print(f"   ⚠️ '{disc_search_text}' v 2026 nenalezena. Zkouším 2025...")
+        # Fallback
         page.select_option("select#season", label="2025")
-        page.wait_for_timeout(2000)
+        page.wait_for_timeout(1500)
         for opt in page.locator("select#discipline option").all():
             txt = opt.text_content().strip()
             if disc_search_text.lower() in txt.lower() and "př" not in txt.lower() and "chůze" not in txt.lower():
                 found_val = opt.get_attribute("value"); break
         if found_val: page.select_option("select#discipline", value=found_val)
         page.select_option("select#season", label="2026")
-        page.wait_for_timeout(2000)
+        page.wait_for_timeout(1500)
 
-    if not found_val:
-        print(f"❌ Chyba: Disciplína '{disc_search_text}' nenalezena.")
-        return
+    if not found_val: return
 
     raw_data = []
 
-    # 3. ZADÁM ROČNÍK A KLIKNU FILTRUJ
+    # 3. STAHUJEME DATA
     for rocnik in ROCNIKY_HLEDANI:
-        # A) Sezóna 2026
+        # A) 2026
         page.select_option("select#season", label="2026")
         page.wait_for_timeout(500)
         page.fill("input#year", rocnik)
@@ -174,9 +145,9 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
         df_26 = download_pages(page, 2026, only_december=False)
         if not df_26.empty: raw_data.append(df_26)
 
-        # B) Sezóna 2025 (prosinec)
+        # B) 2025
         page.select_option("select#season", label="2025")
-        page.wait_for_timeout(1500)
+        page.wait_for_timeout(1000)
         page.fill("input#year", rocnik)
         page.click("input[type='submit']")
         page.wait_for_timeout(800)
@@ -185,9 +156,7 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
         if not df_25.empty: raw_data.append(df_25)
 
     # 4. ZPRACOVÁNÍ
-    if not raw_data:
-        print(f"   ⚠️ Žádná data pro {disc_prefix}.")
-        return
+    if not raw_data: return
 
     full_df = pd.concat(raw_data, ignore_index=True)
     
@@ -198,9 +167,24 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
             lambda x: x.strip().zfill(2)[-2:] if x.strip() else ""
         )
 
+    # --- DEBUG: ANNA CEROVSKÁ ---
+    if disc_prefix == "200m":
+        print("   🔎 Hledám Annu Cerovskou v stažených datech...")
+        anna = full_df[full_df["Jméno"].astype(str).str.contains("Cerovská", case=False, na=False)]
+        if not anna.empty:
+            print("   ✅ ANNA NALEZENA V RAW DATECH!")
+            print(anna[["Jméno", "Disciplína", "Výkon"]].to_string())
+            
+            # Test kategorie přímo pro Annu
+            for idx, row in anna.iterrows():
+                kat = determine_category(row)
+                print(f"   👉 Kategorie určená skriptem: {kat} (z textu '{row['Disciplína']}')")
+        else:
+            print("   ❌ ANNA NENÍ V RAW DATECH (Pandas ji nenačetl nebo Playwright nestáhl).")
+    # ----------------------------
+
     full_df["Cilovy_List"] = full_df.apply(determine_category, axis=1)
     
-    # Řazení
     if "Výkon" in full_df.columns:
         full_df["Sort"] = full_df["Výkon"].apply(clean_time)
         if disc_prefix in ["DÁLKA", "VÝŠKA", "KOULE"]:
@@ -222,17 +206,15 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
         if not data.empty:
             try:
                 try: ws = spreadsheet.worksheet(sheet_name)
-                except: ws = spreadsheet.add_worksheet(title=sheet_name, rows=1000, cols=20)
+                except: ws = spreadsheet.add_worksheet(title=sheet_name, rows=2000, cols=20)
                 
                 ws.clear()
                 ws.update(range_name="A1", values=[data.columns.tolist()] + data.values.tolist())
                 print(f"   ✅ Uloženo: {sheet_name} ({len(data)} řádků)")
             except Exception as e: print(f"   ❌ Chyba zápisu {sheet_name}: {e}")
-        else:
-            print(f"   ⚠️ {sheet_name}: Prázdné.")
 
 def run():
-    print(f"🚀 START: Import DOROST (Všechny kategorie + Halová + Lomítka fix)")
+    print(f"🚀 START: DEBUGGING ANNA CEROVSKÁ")
 
     creds_json = os.environ.get("GOOGLE_CREDENTIALS")
     if not creds_json:
@@ -256,8 +238,6 @@ def run():
             process_discipline(page, spreadsheet, prefix, search_text)
             
         browser.close()
-
-    print("\n🏁 VŠECHNO HOTOVO.")
 
 if __name__ == "__main__":
     run()

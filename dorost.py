@@ -12,6 +12,7 @@ from oauth2client.service_account import ServiceAccountCredentials
 NAZEV_TABULKY = "IMPORT - Atletika.cz"
 
 # Ročníky pro rok 2026: Dorost (U18) = 2009, 2010
+# Zde musí být ve formátu, jaký vyžaduje web (dvoumístné)
 ROCNIKY_HLEDANI = ["09", "10"]
 
 # Datumové omezení
@@ -36,15 +37,11 @@ def clean_time(t):
     try: return float(str(t).replace('=', '').replace(',', '.').strip())
     except: return 999.0
 
-# PŘEVZATÁ A UPRAVENÁ FUNKCE Z ŽÁKŮ (Bez kontroly ročníku)
+# KATEGORIE - POUZE PODLE POHLAVÍ (stejná logika jako main.py)
 def determine_category(row):
-    """
-    Rozděluje na DOROSTENCI / DOROSTENKY pouze podle disciplíny.
-    Spoléháme na to, že data jsou už filtrována při stahování (ročníky 09, 10).
-    """
     disc_text = str(row.get("Disciplína", "")).upper().strip()
     
-    # Klíčová slova pro kluky (převzato a doplněno o J/DCI)
+    # Rozšířená klíčová slova pro kluky
     MALE_KEYWORDS = [
         "ŽCM", "ŽCI", 
         "MUŽI", "/M", "(M)", 
@@ -53,11 +50,9 @@ def determine_category(row):
         "U23M"
     ]
     
-    # 1. Je to KLUK?
     for kw in MALE_KEYWORDS: 
         if kw in disc_text: return "DOROSTENCI"
         
-    # 2. Jinak je to HOLKA
     return "DOROSTENKY"
 
 def download_pages(page, rok, only_december=False):
@@ -109,7 +104,6 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
 
     found_val = None
     
-    # Hledáme v aktuálním roce (2026)
     for opt in page.locator("select#discipline option").all():
         txt = opt.text_content().strip()
         if disc_search_text.lower() in txt.lower() and "př" not in txt.lower() and "chůze" not in txt.lower():
@@ -127,7 +121,6 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
                 found_val = opt.get_attribute("value"); break
         if found_val: page.select_option("select#discipline", value=found_val)
         
-        # Návrat na 2026
         page.select_option("select#season", label="2026")
         page.wait_for_timeout(2000)
 
@@ -137,7 +130,7 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
 
     raw_data = []
 
-    # --- 2. CYKLUS PŘES ROČNÍKY (Tady se děje hlavní filtrace) ---
+    # --- STAHOVÁNÍ ---
     for rocnik in ROCNIKY_HLEDANI:
         # 2026
         page.select_option("select#season", label="2026")
@@ -159,31 +152,36 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
         df_25 = download_pages(page, 2025, only_december=True)
         if not df_25.empty: raw_data.append(df_25)
 
-    # --- 3. ZPRACOVÁNÍ A ULOŽENÍ ---
     if not raw_data:
         full_df = pd.DataFrame(columns=["Disciplína", "Výkon", "Vítr", "Poř.", "Jméno", "Roč.", "Oddíl", "Místo", "Datum"])
         print(f"   ⚠️ Žádná data stažena pro {disc_prefix}.")
     else:
         full_df = pd.concat(raw_data, ignore_index=True)
 
-    # Doplnění Datum_Obj
     if "Datum_Obj" not in full_df.columns:
         if "Datum" in full_df.columns:
             full_df["Datum_Obj"] = full_df["Datum"].apply(parse_czech_date)
         else:
             full_df["Datum_Obj"] = None
 
-    # Filtr na období
+    # --- FILTRACE A ÚPRAVY ---
     if not full_df.empty:
+        # 1. Filtr na datum
         full_df = full_df[full_df["Datum_Obj"].apply(
             lambda d: (d is not None) and (DATE_FROM <= d <= DATE_TO)
         )].copy()
-    
-    # Aplikace kategorie (teď už bez kontroly ročníku, jen podle pohlaví)
+        
+        # 2. Sjednocení formátu ročníku (na "09", "10")
+        rocnik_col = "Roč." if "Roč." in full_df.columns else "Ročník"
+        if rocnik_col in full_df.columns:
+            full_df[rocnik_col] = full_df[rocnik_col].astype(str).apply(
+                lambda x: x.strip().zfill(2)[-2:] if x.strip() else ""
+            )
+
+    # Aplikace kategorie
     if not full_df.empty:
         full_df["Cilovy_List"] = full_df.apply(determine_category, axis=1)
         
-        # Řazení
         if "Výkon" in full_df.columns:
             full_df["Sort"] = full_df["Výkon"].apply(clean_time)
             if disc_prefix in ["DÁLKA", "VÝŠKA", "KOULE"]:

@@ -10,8 +10,9 @@ from oauth2client.service_account import ServiceAccountCredentials
 
 # --- KONFIGURACE PRO DOROST (U18) ---
 NAZEV_TABULKY = "IMPORT - Atletika.cz"
-ROCNIKY_HLEDANI = ["09", "10"]
+ROCNIKY_HLEDANI = ["09", "10"] 
 
+# Seznam disciplín
 DISCIPLINY = {
     "60m": "60 m",
     "200m": "200 m",
@@ -30,25 +31,43 @@ def clean_time(t):
     except: return 999.0
 
 def determine_category(row):
+    """
+    Kopie logiky z žáků, jen upravená klíčová slova a výstup pro DOROST.
+    """
     disc_text = str(row.get("Disciplína", "")).upper().strip()
     
+    # --- KATEGORIE PRO KLUKY ---
     MALE_KEYWORDS = [
-        "ŽCM", "ŽCI", 
-        "MUŽI", "/M", "(M)", 
-        "DCI", "DOROSTENCI", "/DCI", 
-        "JUNIOŘI", "/J", "(J)",  
-        "U23M"
+        "ŽCM", "ŽCI",                # Žáci
+        "MUŽI", "/M", "(M)",         # Muži
+        "DCI", "DOROSTENCI", "/DCI", # Dorostenci
+        "JUNIOŘI", "/J", "(J)",      # Junioři
+        "U23M"                       # U23 Muži
     ]
     
+    # --- KATEGORIE PRO HOLKY ---
+    FEMALE_KEYWORDS = [
+        "ŽKM", "ŽKY",                # Žákyně
+        "ŽENY", "/Ž", "(Ž)",         # Ženy
+        "DKY", "DOROSTENKY",         # Dorostenky
+        "JUNIORKY", "/JKY", "(JKY)", # Juniorky
+        "U23Z"                       # U23 Ženy
+    ]
+
+    # 1. Je to KLUK?
     for kw in MALE_KEYWORDS: 
         if kw in disc_text: return "DOROSTENCI"
         
+    # 2. Je to HOLKA?
+    for kw in FEMALE_KEYWORDS: 
+        if kw in disc_text: return "DOROSTENKY"
+
+    # 3. Default
     return "DOROSTENKY"
 
 def download_pages(page, rok, only_december=False):
     all_dfs = []
-    page_num = 0  # Počítadlo stránek
-    
+    page_num = 1
     while True:
         try:
             content = page.content()
@@ -59,9 +78,6 @@ def download_pages(page, rok, only_december=False):
                     current_df = t; break
             
             if current_df is None or current_df.empty: break 
-            
-            # Máme platnou stránku, zvýšíme počítadlo
-            page_num += 1
 
             current_df["Datum_Obj"] = current_df["Datum"].apply(parse_czech_date)
             
@@ -82,12 +98,12 @@ def download_pages(page, rok, only_december=False):
             if next_btn.is_visible():
                 next_btn.click()
                 page.wait_for_timeout(500)
+                page_num += 1
             else: break
         except: break
 
-    # Vrátíme DataFrame i počet stránek
-    final_df = pd.concat(all_dfs, ignore_index=True) if all_dfs else pd.DataFrame()
-    return final_df, page_num
+    if all_dfs: return pd.concat(all_dfs, ignore_index=True)
+    return pd.DataFrame()
 
 def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
     print(f"\n🔹 ZPRACOVÁVÁM: {disc_prefix} (hledám '{disc_search_text}')...")
@@ -98,6 +114,7 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
 
     found_val = None
     
+    # Hledáme v aktuálním roce (2026)
     for opt in page.locator("select#discipline option").all():
         txt = opt.text_content().strip()
         if disc_search_text.lower() in txt.lower() and "př" not in txt.lower() and "chůze" not in txt.lower():
@@ -115,6 +132,7 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
                 found_val = opt.get_attribute("value"); break
         if found_val: page.select_option("select#discipline", value=found_val)
         
+        # Návrat na 2026
         page.select_option("select#season", label="2026")
         page.wait_for_timeout(2000)
 
@@ -124,7 +142,7 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
 
     raw_data = []
 
-    # --- STAHOVÁNÍ ---
+    # --- 2. CYKLUS PŘES ROČNÍKY ---
     for rocnik in ROCNIKY_HLEDANI:
         # 2026
         page.select_option("select#season", label="2026")
@@ -133,8 +151,7 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
         page.click("input[type='submit']")
         page.wait_for_timeout(800)
         
-        df_26, pages_26 = download_pages(page, 2026, only_december=False)
-        print(f"   ℹ️ Ročník {rocnik} (2026): staženo {pages_26} stránek.")
+        df_26 = download_pages(page, 2026, only_december=False)
         if not df_26.empty: raw_data.append(df_26)
 
         # 2025
@@ -144,77 +161,50 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
         page.click("input[type='submit']")
         page.wait_for_timeout(800)
 
-        df_25, pages_25 = download_pages(page, 2025, only_december=True)
-        print(f"   ℹ️ Ročník {rocnik} (2025): staženo {pages_25} stránek.")
+        df_25 = download_pages(page, 2025, only_december=True)
         if not df_25.empty: raw_data.append(df_25)
 
+    # --- 3. ZPRACOVÁNÍ A ULOŽENÍ ---
     if not raw_data:
-        full_df = pd.DataFrame(columns=["Disciplína", "Výkon", "Vítr", "Poř.", "Jméno", "Roč.", "Oddíl", "Místo", "Datum"])
-        print(f"   ⚠️ Žádná data stažena pro {disc_prefix}.")
-    else:
-        full_df = pd.concat(raw_data, ignore_index=True)
+        print(f"   ⚠️ Žádná data pro {disc_prefix}.")
+        return
 
-    if "Datum_Obj" not in full_df.columns:
-        if "Datum" in full_df.columns:
-            full_df["Datum_Obj"] = full_df["Datum"].apply(parse_czech_date)
+    full_df = pd.concat(raw_data, ignore_index=True)
+    full_df["Cilovy_List"] = full_df.apply(determine_category, axis=1)
+    
+    # Řazení
+    if "Výkon" in full_df.columns:
+        full_df["Sort"] = full_df["Výkon"].apply(clean_time)
+        if disc_prefix in ["DÁLKA", "VÝŠKA", "KOULE"]:
+            full_df = full_df.sort_values(by="Sort", ascending=False)
         else:
-            full_df["Datum_Obj"] = None
-
-    # Čištění ročníku
-    rocnik_col = "Roč." if "Roč." in full_df.columns else "Ročník"
-    if rocnik_col in full_df.columns:
-        full_df[rocnik_col] = full_df[rocnik_col].astype(str).apply(
-            lambda x: x.strip().zfill(2)[-2:] if x.strip() else ""
-        )
-
-    # Aplikace kategorie
-    if not full_df.empty:
-        full_df["Cilovy_List"] = full_df.apply(determine_category, axis=1)
-        
-        if "Výkon" in full_df.columns:
-            full_df["Sort"] = full_df["Výkon"].apply(clean_time)
-            if disc_prefix in ["DÁLKA", "VÝŠKA", "KOULE"]:
-                full_df = full_df.sort_values(by="Sort", ascending=False)
-            else:
-                full_df = full_df.sort_values(by="Sort", ascending=True)
-            del full_df["Sort"]
-        
-        for c in ["Datum_Obj", "Zdroj_Rok"]: 
-            if c in full_df.columns: del full_df[c]
-    else:
-        full_df["Cilovy_List"] = ""
+            full_df = full_df.sort_values(by="Sort", ascending=True)
+        del full_df["Sort"]
+    
+    for c in ["Datum_Obj", "Zdroj_Rok"]: 
+        if c in full_df.columns: del full_df[c]
 
     # Uložení
-    TARGET_CATEGORIES = ["DOROSTENCI", "DOROSTENKY"]
-
-    for cat_label in TARGET_CATEGORIES:
-        sheet_name = f"{disc_prefix}_{cat_label}"
+    for gender_label in ["DOROSTENCI", "DOROSTENKY"]:
+        sheet_name = f"{disc_prefix}_{gender_label}"
+        data = full_df[full_df["Cilovy_List"] == gender_label].copy()
+        del data["Cilovy_List"]
+        data = data.fillna("")
         
-        data = pd.DataFrame()
-        if not full_df.empty:
-            data = full_df[full_df["Cilovy_List"] == cat_label].copy()
-            if "Cilovy_List" in data.columns: del data["Cilovy_List"]
-            data = data.fillna("")
-
-        try:
-            try: ws = spreadsheet.worksheet(sheet_name)
-            except: ws = spreadsheet.add_worksheet(title=sheet_name, rows=1000, cols=20)
-            
-            ws.clear()
-            
-            if not data.empty:
+        if not data.empty:
+            try:
+                try: ws = spreadsheet.worksheet(sheet_name)
+                except: ws = spreadsheet.add_worksheet(title=sheet_name, rows=1000, cols=20)
+                
+                ws.clear()
                 ws.update(range_name="A1", values=[data.columns.tolist()] + data.values.tolist())
                 print(f"   ✅ Uloženo: {sheet_name} ({len(data)} řádků)")
-            else:
-                cols = full_df.columns.tolist() if not full_df.empty else ["Disciplína", "Výkon", "Vítr", "Poř.", "Jméno", "Roč.", "Oddíl", "Místo", "Datum"]
-                if "Cilovy_List" in cols: cols.remove("Cilovy_List")
-                ws.update(range_name="A1", values=[cols])
-                print(f"   ⚠️ {sheet_name}: Prázdné.")
-
-        except Exception as e: print(f"   ❌ Chyba zápisu {sheet_name}: {e}")
+            except Exception as e: print(f"   ❌ Chyba zápisu {sheet_name}: {e}")
+        else:
+            print(f"   ⚠️ {sheet_name}: Prázdné.")
 
 def run():
-    print(f"🚀 START: Import POUZE DOROST (09-10) | HALA 2026 + PROSINEC 2025")
+    print(f"🚀 START: Import DOROST (kopie funkčního řešení ŽÁCI)")
 
     creds_json = os.environ.get("GOOGLE_CREDENTIALS")
     if not creds_json:
@@ -239,7 +229,7 @@ def run():
             
         browser.close()
 
-    print("\n🏁 VŠECHNO HOTOVO (DOROST).")
+    print("\n🏁 VŠECHNO HOTOVO.")
 
 if __name__ == "__main__":
     run()

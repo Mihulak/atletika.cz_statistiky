@@ -31,35 +31,49 @@ def clean_time(t):
 
 def determine_category(row):
     """
-    POUŽITÍ PŘESNÝCH KLÍČOVÝCH SLOV Z ŽACTVA (1:1).
-    To zajistí, že dorostenec běžící za Juniory (/J/) nebo Muže (/M/)
-    bude správně identifikován jako KLUK (DOROSTENEC).
+    LOGIKA: 
+    1. Filtr na webu (ročníky 09, 10) už vybral správné lidi (Dorostence).
+    2. Tato funkce jen určuje POHLAVÍ (Kluk/Holka) podle názvu disciplíny.
+    3. Proto obsahuje KOMPLETNÍ seznam všech kategorií (od přípravek po muže),
+       aby se chytil i dorostenec, který běžel závod "Mužů" nebo "Žáků".
     """
     disc_text = str(row.get("Disciplína", "")).upper().strip()
     
-    # --- KATEGORIE PRO KLUKY (Kompletní seznam z žáků + doplnění /J pro jistotu) ---
+    # --- KATEGORIE PRO KLUKY (Kompletní) ---
+    # Hledáme varianty s lomítky (/M i /M/), aby se nepletly (např. M vs ŽKM)
     MALE_KEYWORDS = [
-        "ŽCM", "/ŽCM",          # Ml. žáci
-        "ŽCI", "/ŽCI",          # St. žáci
-        "MUŽI", "/MUŽI",        # Muži (dlouhé)
-        "/M", "/M/", "(M)",     # Muži (krátké)
-        "DCI", "DOROSTENCI",    # Dorostenci
-        "/DCI",                 # Dorostenci zkratka
-        "JUNIOŘI", "/J/", "/J", # Junioři (přidáno /J bez lomítka pro jistotu)
-        "ELEH", "/ELEH",        # Elévové Hoši
-        "U23M", "/U23M"         # U23 Muži
+        # Muži
+        "/M/", "/M", "MUŽI", "(M)",
+        # Junioři
+        "/J/", "/J", "JUNIOŘI", 
+        # Dorostenci
+        "/DCI/", "/DCI", "DOROSTENCI", "DCI",
+        # Starší žáci
+        "/ŽCI/", "/ŽCI", "ŽCI",
+        # Mladší žáci
+        "/ŽCM/", "/ŽCM", "ŽCM",
+        # U23
+        "/U23M/", "/U23M", "U23M",
+        # Elévové
+        "/ELEH/", "/ELEH", "ELEH"
     ]
     
-    # --- KATEGORIE PRO HOLKY (Kompletní seznam z žáků) ---
+    # --- KATEGORIE PRO HOLKY (Kompletní) ---
     FEMALE_KEYWORDS = [
-        "ŽKM", "/ŽKM",          # Ml. žákyně
-        "ŽKY", "/ŽKY",          # St. žákyně
-        "ŽENY", "/Ž/", "/ŽENY", # Ženy (dlouhé)
-        "/Ž", "(Ž)",            # Ženy (krátké)
-        "DKY", "DOROSTENKY",    # Dorostenky
-        "JUNIORKY", "/JKY",     # Juniorky (TADY SE CHYTÍ ANNA CEROVSKÁ)
-        "ELED", "/ELED",        # Elévky Dívky
-        "U23Z", "/U23Z"         # U23 Ženy
+        # Ženy
+        "/Ž/", "/Ž", "/ŽENY/", "/ŽENY", "ŽENY", "(Ž)",
+        # Juniorky
+        "/JKY/", "/JKY", "JUNIORKY",
+        # Dorostenky
+        "/DKY/", "/DKY", "DOROSTENKY", "DKY",
+        # Starší žákyně
+        "/ŽKY/", "/ŽKY", "ŽKY",
+        # Mladší žákyně
+        "/ŽKM/", "/ŽKM", "ŽKM",
+        # U23
+        "/U23Z/", "/U23Z", "U23Z",
+        # Elévky
+        "/ELED/", "/ELED", "ELED"
     ]
 
     # 1. Je to KLUK?
@@ -70,7 +84,7 @@ def determine_category(row):
     for kw in FEMALE_KEYWORDS: 
         if kw in disc_text: return "DOROSTENKY"
 
-    # 3. Default (pokud se nenajde, spadne do holek, nebo by se dalo řešit jinak)
+    # 3. Default (pokud se nepodaří určit, spadne do holek - safety net)
     return "DOROSTENKY"
 
 def download_pages(page, rok, only_december=False):
@@ -115,7 +129,7 @@ def download_pages(page, rok, only_december=False):
 def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
     print(f"\n🔹 ZPRACOVÁVÁM: {disc_prefix} (hledám '{disc_search_text}')...")
     
-    # 1. ZMĚNÍM TYP NA HALOVÁ (Tak jak je to u žáků)
+    # 1. ZMĚNÍM TYP NA HALOVÁ
     try: page.select_option("select#type", label="Halová")
     except: pass
     page.wait_for_timeout(1500)
@@ -153,8 +167,8 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
         # A) Sezóna 2026
         page.select_option("select#season", label="2026")
         page.wait_for_timeout(500)
-        page.fill("input#year", rocnik)     # "09" nebo "10"
-        page.click("input[type='submit']")  # KLIK FILTRUJ
+        page.fill("input#year", rocnik)
+        page.click("input[type='submit']")
         page.wait_for_timeout(800)
         
         df_26 = download_pages(page, 2026, only_december=False)
@@ -164,7 +178,7 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
         page.select_option("select#season", label="2025")
         page.wait_for_timeout(1500)
         page.fill("input#year", rocnik)
-        page.click("input[type='submit']")  # KLIK FILTRUJ
+        page.click("input[type='submit']")
         page.wait_for_timeout(800)
 
         df_25 = download_pages(page, 2025, only_december=True)
@@ -177,7 +191,7 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
 
     full_df = pd.concat(raw_data, ignore_index=True)
     
-    # Sjednocení formátu ročníku (na "09", "10")
+    # Formátování ročníku
     rocnik_col = "Roč." if "Roč." in full_df.columns else "Ročník"
     if rocnik_col in full_df.columns:
         full_df[rocnik_col] = full_df[rocnik_col].astype(str).apply(
@@ -218,7 +232,7 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
             print(f"   ⚠️ {sheet_name}: Prázdné.")
 
 def run():
-    print(f"🚀 START: Import DOROST (1:1 Žákovská logika s HALOVÁ ON)")
+    print(f"🚀 START: Import DOROST (Všechny kategorie + Halová + Lomítka fix)")
 
     creds_json = os.environ.get("GOOGLE_CREDENTIALS")
     if not creds_json:

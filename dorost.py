@@ -8,11 +8,10 @@ from playwright.sync_api import sync_playwright
 import gspread
 from oauth2client.service_account import ServiceAccountCredentials
 
-# --- KONFIGURACE PRO DOROST (U18) ---
+# --- KONFIGURACE ---
 NAZEV_TABULKY = "IMPORT - Atletika.cz"
-ROCNIKY_HLEDANI = ["09", "10"] 
+ROCNIKY_HLEDANI = ["09", "10"]  # Přesně dle zadání
 
-# Seznam disciplín
 DISCIPLINY = {
     "60m": "60 m",
     "200m": "200 m",
@@ -32,7 +31,7 @@ def clean_time(t):
 
 def determine_category(row):
     """
-    Kopie logiky z žáků, jen upravená klíčová slova a výstup pro DOROST.
+    Kopie logiky z žáků. Hledá klíčová slova.
     """
     disc_text = str(row.get("Disciplína", "")).upper().strip()
     
@@ -48,7 +47,7 @@ def determine_category(row):
         "ŽKM", "ŽKY",                # Žákyně
         "ŽENY", "/Ž", "(Ž)",         # Ženy
         "DKY", "DOROSTENKY",         # Dorostenky
-        "JUNIORKY", "/JKY", "(JKY)", # Juniorky
+        "JUNIORKY", "/JKY", "(JKY)", # Juniorky (Anna Cerovská)
         "U23Z"                       # U23 Ženy
     ]
 
@@ -58,11 +57,12 @@ def determine_category(row):
     for kw in FEMALE_KEYWORDS: 
         if kw in disc_text: return "DOROSTENKY"
 
+    # Default
     return "DOROSTENKY"
 
 def download_pages(page, rok, only_december=False):
     all_dfs = []
-    page_num = 1
+    
     while True:
         try:
             content = page.content()
@@ -77,23 +77,27 @@ def download_pages(page, rok, only_december=False):
             current_df["Datum_Obj"] = current_df["Datum"].apply(parse_czech_date)
             
             if only_december:
+                # Logika pro rok 2025: Bereme jen prosinec.
+                # Pokud narazíme na starší měsíc, končíme (předpoklad řazení dle data/výkonu v čase)
                 df_prosinec = current_df[current_df["Datum_Obj"].apply(lambda d: d is not None and d.month == 12)].copy()
+                
+                # Kontrola, jestli už nejsme v listopadu (pro stopku)
                 if current_df["Datum_Obj"].apply(lambda d: d is not None and d.month < 12).any():
                     if not df_prosinec.empty:
                         df_prosinec["Zdroj_Rok"] = rok 
                         all_dfs.append(df_prosinec)
-                    break 
+                    break # STOP - už jsme v listopadu
                 current_df = df_prosinec
 
             if not current_df.empty:
                 current_df["Zdroj_Rok"] = rok
                 all_dfs.append(current_df)
             
+            # Další stránka
             next_btn = page.locator("a:text-is('›')").first
             if next_btn.is_visible():
                 next_btn.click()
                 page.wait_for_timeout(500)
-                page_num += 1
             else: break
         except: break
 
@@ -103,12 +107,13 @@ def download_pages(page, rok, only_december=False):
 def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
     print(f"\n🔹 ZPRACOVÁVÁM: {disc_prefix} (hledám '{disc_search_text}')...")
     
+    # 1. ZMĚNÍM TYP NA HALOVÁ
     try: page.select_option("select#type", label="Halová")
     except: pass
     page.wait_for_timeout(1500)
 
+    # 2. VYBERU DISCIPLÍNU
     found_val = None
-    
     for opt in page.locator("select#discipline option").all():
         txt = opt.text_content().strip()
         if disc_search_text.lower() in txt.lower() and "př" not in txt.lower() and "chůze" not in txt.lower():
@@ -117,6 +122,7 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
     if found_val:
         page.select_option("select#discipline", value=found_val)
     else:
+        # Fallback na 2025, kdyby nebyla v 2026
         print(f"   ⚠️ '{disc_search_text}' v 2026 nenalezena. Zkouším 2025...")
         page.select_option("select#season", label="2025")
         page.wait_for_timeout(2000)
@@ -125,39 +131,38 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
             if disc_search_text.lower() in txt.lower() and "př" not in txt.lower() and "chůze" not in txt.lower():
                 found_val = opt.get_attribute("value"); break
         if found_val: page.select_option("select#discipline", value=found_val)
-        
-        page.select_option("select#season", label="2026")
+        page.select_option("select#season", label="2026") # Zpět na 2026
         page.wait_for_timeout(2000)
 
     if not found_val:
-        print(f"❌ Chyba: Disciplína '{disc_search_text}' nenalezena. Přeskakuji.")
+        print(f"❌ Chyba: Disciplína '{disc_search_text}' nenalezena.")
         return
 
     raw_data = []
 
-    # --- 2. CYKLUS PŘES ROČNÍKY ---
+    # 3. ZADÁM ROČNÍK A KLIKNU FILTRUJ
     for rocnik in ROCNIKY_HLEDANI:
-        # 2026
+        # A) Sezóna 2026
         page.select_option("select#season", label="2026")
         page.wait_for_timeout(500)
-        page.fill("input#year", rocnik)
-        page.click("input[type='submit']")
+        page.fill("input#year", rocnik)     # Zadám "09"
+        page.click("input[type='submit']")  # KLIK FILTRUJ
         page.wait_for_timeout(800)
         
         df_26 = download_pages(page, 2026, only_december=False)
         if not df_26.empty: raw_data.append(df_26)
 
-        # 2025
+        # B) Sezóna 2025 (pro prosinec)
         page.select_option("select#season", label="2025")
         page.wait_for_timeout(1500)
-        page.fill("input#year", rocnik)
-        page.click("input[type='submit']")
+        page.fill("input#year", rocnik)     # Zadám "09" (pro jistotu, kdyby se smazal)
+        page.click("input[type='submit']")  # KLIK FILTRUJ
         page.wait_for_timeout(800)
 
         df_25 = download_pages(page, 2025, only_december=True)
         if not df_25.empty: raw_data.append(df_25)
 
-    # --- 3. ZPRACOVÁNÍ A ULOŽENÍ ---
+    # 4. ZPRACOVÁNÍ
     if not raw_data:
         print(f"   ⚠️ Žádná data pro {disc_prefix}.")
         return
@@ -205,7 +210,7 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
             print(f"   ⚠️ {sheet_name}: Prázdné.")
 
 def run():
-    print(f"🚀 START: Import DOROST (kopie funkčního řešení ŽÁCI)")
+    print(f"🚀 START: Import DOROST (Robotický styl)")
 
     creds_json = os.environ.get("GOOGLE_CREDENTIALS")
     if not creds_json:

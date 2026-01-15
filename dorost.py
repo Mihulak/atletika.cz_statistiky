@@ -2,6 +2,7 @@ import os
 import json
 import time
 import io
+import re
 import pandas as pd
 from datetime import datetime
 from playwright.sync_api import sync_playwright
@@ -30,35 +31,43 @@ def clean_time(t):
     except: return 999.0
 
 def determine_category(row):
+    """
+    LOGIKA: Používá REGEX pro přesnou shodu kategorie mezi lomítky.
+    Zajistí, že "/J" (Junior) se nechytí uvnitř "/Jky" (Juniorky).
+    """
     disc_text = str(row.get("Disciplína", "")).upper().strip()
     
-    # --- DEFINICE (včetně lomítek uprostřed i na konci) ---
-    MALE_KEYWORDS = [
-        "/M/", "/M", "MUŽI", "(M)",
-        "/J/", "/J", "JUNIOŘI", 
-        "/DCI/", "/DCI", "DOROSTENCI", "DCI",
-        "/ŽCI/", "/ŽCI", "ŽCI",
-        "/ŽCM/", "/ŽCM", "ŽCM",
-        "/U23M/", "/U23M", "U23M",
-        "/ELEH/", "/ELEH", "ELEH"
-    ]
+    # 1. Hledání dlouhých názvů (bezpečná slova, která se nepletou)
+    # Pokud tam je napsáno celé slovo, má přednost.
+    if "DOROSTENKY" in disc_text or "JUNIORKY" in disc_text or "ŽENY" in disc_text or "ŽKY" in disc_text:
+        return "DOROSTENKY"
+    if "DOROSTENCI" in disc_text or "JUNIOŘI" in disc_text or "MUŽI" in disc_text or "ŽCI" in disc_text:
+        return "DOROSTENCI"
+
+    # 2. PŘÍSNÁ LOGIKA ZKRATEK (REGEX)
+    # Hledáme vzor: (lomítko) + ZKRATKA + (lomítko NEBO konec textu)
+    # Tím pádem "/J" v "/Jky" nebude odpovídat, protože za "J" následuje "k", ne lomítko.
+
+    # --- KATEGORIE PRO HOLKY (Musí být kontrolovány, zda tam nejsou) ---
+    # Zkratky: Ž (Ženy), Jky (Juniorky), Dky (Dorostenky), Žky (St. žákyně), Žkm (Ml. žákyně), U23Z, Eled
+    # regex r"/ZKRATKA(/|$)" znamená: Hledej /ZKRATKA následované / nebo koncem řádku.
+    female_regex = r"/(Ž|JKY|DKY|ŽKY|ŽKM|U23Z|ELED)(/|$)"
     
-    FEMALE_KEYWORDS = [
-        "/Ž/", "/Ž", "/ŽENY/", "/ŽENY", "ŽENY", "(Ž)",
-        "/JKY/", "/JKY", "JUNIORKY",
-        "/DKY/", "/DKY", "DOROSTENKY", "DKY",
-        "/ŽKY/", "/ŽKY", "ŽKY",
-        "/ŽKM/", "/ŽKM", "ŽKM",
-        "/U23Z/", "/U23Z", "U23Z",
-        "/ELED/", "/ELED", "ELED"
-    ]
+    if re.search(female_regex, disc_text):
+        return "DOROSTENKY"
 
-    for kw in MALE_KEYWORDS: 
-        if kw in disc_text: return "DOROSTENCI"
-        
-    for kw in FEMALE_KEYWORDS: 
-        if kw in disc_text: return "DOROSTENKY"
+    # --- KATEGORIE PRO KLUKY ---
+    # Zkratky: M (Muži), J (Junioři), Dci (Dorostenci), Žci (St. žáci), Žcm (Ml. žáci), U23M, Eleh
+    male_regex = r"/(M|J|DCI|ŽCI|ŽCM|U23M|ELEH)(/|$)"
+    
+    if re.search(male_regex, disc_text):
+        return "DOROSTENCI"
+    
+    # Speciální případ závorek (M) nebo (Ž) - občas se vyskytuje
+    if "(Ž)" in disc_text: return "DOROSTENKY"
+    if "(M)" in disc_text: return "DOROSTENCI"
 
+    # 3. Default (safety net)
     return "DOROSTENKY"
 
 def download_pages(page, rok, only_december=False):
@@ -129,7 +138,9 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
         page.select_option("select#season", label="2026")
         page.wait_for_timeout(1500)
 
-    if not found_val: return
+    if not found_val:
+        print(f"❌ Chyba: Disciplína '{disc_search_text}' nenalezena.")
+        return
 
     raw_data = []
 
@@ -156,7 +167,9 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
         if not df_25.empty: raw_data.append(df_25)
 
     # 4. ZPRACOVÁNÍ
-    if not raw_data: return
+    if not raw_data:
+        print(f"   ⚠️ Žádná data pro {disc_prefix}.")
+        return
 
     full_df = pd.concat(raw_data, ignore_index=True)
     
@@ -167,22 +180,7 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
             lambda x: x.strip().zfill(2)[-2:] if x.strip() else ""
         )
 
-    # --- DEBUG: ANNA CEROVSKÁ ---
-    if disc_prefix == "200m":
-        print("   🔎 Hledám Annu Cerovskou v stažených datech...")
-        anna = full_df[full_df["Jméno"].astype(str).str.contains("Cerovská", case=False, na=False)]
-        if not anna.empty:
-            print("   ✅ ANNA NALEZENA V RAW DATECH!")
-            print(anna[["Jméno", "Disciplína", "Výkon"]].to_string())
-            
-            # Test kategorie přímo pro Annu
-            for idx, row in anna.iterrows():
-                kat = determine_category(row)
-                print(f"   👉 Kategorie určená skriptem: {kat} (z textu '{row['Disciplína']}')")
-        else:
-            print("   ❌ ANNA NENÍ V RAW DATECH (Pandas ji nenačetl nebo Playwright nestáhl).")
-    # ----------------------------
-
+    # Aplikace OPRAVENÉ logiky
     full_df["Cilovy_List"] = full_df.apply(determine_category, axis=1)
     
     if "Výkon" in full_df.columns:
@@ -212,9 +210,11 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
                 ws.update(range_name="A1", values=[data.columns.tolist()] + data.values.tolist())
                 print(f"   ✅ Uloženo: {sheet_name} ({len(data)} řádků)")
             except Exception as e: print(f"   ❌ Chyba zápisu {sheet_name}: {e}")
+        else:
+            print(f"   ⚠️ {sheet_name}: Prázdné.")
 
 def run():
-    print(f"🚀 START: DEBUGGING ANNA CEROVSKÁ")
+    print(f"🚀 START: Import DOROST (Regex Fix J vs Jky)")
 
     creds_json = os.environ.get("GOOGLE_CREDENTIALS")
     if not creds_json:
@@ -238,6 +238,8 @@ def run():
             process_discipline(page, spreadsheet, prefix, search_text)
             
         browser.close()
+
+    print("\n🏁 VŠECHNO HOTOVO.")
 
 if __name__ == "__main__":
     run()

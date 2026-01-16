@@ -209,7 +209,7 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
                 ws.update_acell("K1", "=NOW()")
                 # time.sleep(1) # Odkomentujte pro větší jistotu
                 cached_time = ws.acell("K1").value
-                ws.update_acell("J1", f"Importováno: {cached_time}")
+                ws.update_acell("J1", f"Aktualizace: {cached_time}")
                 ws.update_acell("K1", "")
 
                 print(f"   ✅ Uloženo: {sheet_name} ({len(data)} řádků) | Čas: {cached_time}")

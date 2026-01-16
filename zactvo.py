@@ -197,8 +197,18 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
                 except: ws = spreadsheet.add_worksheet(title=sheet_name, rows=1000, cols=20)
                 
                 ws.clear()
+                # 1. ZÁPIS HLAVNÍCH DAT
                 ws.update(range_name="A1", values=[data.columns.tolist()] + data.values.tolist())
-                print(f"   ✅ Uloženo: {sheet_name} ({len(data)} řádků)")
+                
+                # --- 2. ZÁPIS ČASU (Nový blok) ---
+                # Do K1 dáme vzorec, přečteme ho a zapíšeme výsledek do J1
+                ws.update_acell("K1", "=NOW()")
+                cached_time = ws.acell("K1").value
+                ws.update_acell("J1", f"Importováno: {cached_time}")
+                ws.update_acell("K1", "") # Úklid
+                # ----------------------------------
+
+                print(f"   ✅ Uloženo: {sheet_name} ({len(data)} řádků) | Čas: {cached_time}")
             except Exception as e: print(f"   ❌ Chyba zápisu {sheet_name}: {e}")
         else:
             print(f"   ⚠️ {sheet_name}: Prázdné.")
@@ -233,3 +243,4 @@ def run():
 
 if __name__ == "__main__":
     run()
+

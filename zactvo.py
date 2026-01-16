@@ -204,7 +204,7 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
                 # Do K1 dáme vzorec, přečteme ho a zapíšeme výsledek do J1
                 ws.update_acell("K1", "=NOW()")
                 cached_time = ws.acell("K1").value
-                ws.update_acell("J1", f"Importováno: {cached_time}")
+                ws.update_acell("J1", f"Aktualizace: {cached_time}")
                 ws.update_acell("K1", "") # Úklid
                 # ----------------------------------
 
@@ -243,4 +243,5 @@ def run():
 
 if __name__ == "__main__":
     run()
+
 

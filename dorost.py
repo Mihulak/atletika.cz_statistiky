@@ -159,26 +159,26 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
         df_25 = download_pages(page, 2025, only_december=True)
         if not df_25.empty: raw_data.append(df_25)
 
-    # 4. ZPRACOVÁNÍ
+    # --- 3. ZPRACOVÁNÍ A ULOŽENÍ ---
     if not raw_data:
         print(f"   ⚠️ Žádná data pro {disc_prefix}.")
         return
 
     full_df = pd.concat(raw_data, ignore_index=True)
     
-    # Formátování ročníku
+    # Formátování ročníku (specifikum Dorostu)
     rocnik_col = "Roč." if "Roč." in full_df.columns else "Ročník"
     if rocnik_col in full_df.columns:
-        full_df[rocnik_col] = full_df[rocnik_col].astype(str).apply(
-            lambda x: x.strip().zfill(2)[-2:] if x.strip() else ""
-        )
+         full_df[rocnik_col] = full_df[rocnik_col].astype(str).apply(
+             lambda x: x.strip().zfill(2)[-2:] if x.strip() else ""
+         )
 
-    # Aplikace OPRAVENÉ logiky
-    full_df["Cilovy_List"] = full_df.apply(determine_category, axis=1)
+    full_df["Cilovy_List"] = full_df.apply(determine_category, axis=1) # Zde se to jmenuje determine_category
     
+    # Řazení
     if "Výkon" in full_df.columns:
         full_df["Sort"] = full_df["Výkon"].apply(clean_time)
-        # PŘIDÁN TROJSKOK DO SESTUPNÉHO ŘAZENÍ
+        # Dorost má i TROJSKOK
         if disc_prefix in ["DÁLKA", "VÝŠKA", "KOULE", "TROJSKOK"]:
             full_df = full_df.sort_values(by="Sort", ascending=False)
         else:
@@ -192,17 +192,27 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
     for gender_label in ["DOROSTENCI", "DOROSTENKY"]:
         sheet_name = f"{disc_prefix}_{gender_label}"
         data = full_df[full_df["Cilovy_List"] == gender_label].copy()
-        del data["Cilovy_List"]
+        
+        if "Cilovy_List" in data.columns: del data["Cilovy_List"]
         data = data.fillna("")
         
         if not data.empty:
             try:
                 try: ws = spreadsheet.worksheet(sheet_name)
-                except: ws = spreadsheet.add_worksheet(title=sheet_name, rows=2000, cols=20)
+                except: ws = spreadsheet.add_worksheet(title=sheet_name, rows=1000, cols=20)
                 
                 ws.clear()
+                # 1. ZÁPIS HLAVNÍCH DAT
                 ws.update(range_name="A1", values=[data.columns.tolist()] + data.values.tolist())
-                print(f"   ✅ Uloženo: {sheet_name} ({len(data)} řádků)")
+                
+                # --- 2. ZÁPIS ČASU ---
+                ws.update_acell("K1", "=NOW()")
+                # time.sleep(1) # Odkomentujte pro větší jistotu
+                cached_time = ws.acell("K1").value
+                ws.update_acell("J1", f"Importováno: {cached_time}")
+                ws.update_acell("K1", "")
+
+                print(f"   ✅ Uloženo: {sheet_name} ({len(data)} řádků) | Čas: {cached_time}")
             except Exception as e: print(f"   ❌ Chyba zápisu {sheet_name}: {e}")
         else:
             print(f"   ⚠️ {sheet_name}: Prázdné.")

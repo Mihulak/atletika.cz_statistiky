@@ -3,7 +3,7 @@ name: Denní update statistik - DOROST
 on:
   schedule:
     # Spustí se každý den v 6:00 ráno UTC
-    - cron: '0 6 * * *'
+    - cron: '11 6,9,12,15,18,21 * * *'
   workflow_dispatch:  # umožní ruční spuštění tlačítkem
 
 jobs:

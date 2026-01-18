@@ -2,17 +2,11 @@ name: Denní update statistik - ŽACTVO
 
 on:
   schedule:
-    # Spustí se každý den v 6:00 ráno UTC
+    # 6 běhů denně (UTC časy), rozestup si nechte, ale concurrency to jistí
     - cron: '5 6,9,12,15,18,21 * * *'
   workflow_dispatch:  # umožní ruční spuštění tlačítkem
 
-name: Import Zactvo
-
-on:
-  schedule:
-    - cron: '5 6,9,12,15,18,21 * * *'
-  workflow_dispatch:
-
+# TOTO JE KLÍČOVÉ - ZAJISTÍ, ŽE POBĚŽÍ JEN JEDEN SKRIPT NARÁZ
 concurrency: 
   group: google-sheets-write
   cancel-in-progress: false
@@ -20,7 +14,7 @@ concurrency:
 jobs:
   scrape-and-update:
     runs-on: ubuntu-latest
-    
+
     steps:
       - name: Stáhnout kód
         uses: actions/checkout@v3

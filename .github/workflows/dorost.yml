@@ -6,6 +6,10 @@ on:
     - cron: '11 6,9,12,15,18,21 * * *'
   workflow_dispatch:  # umožní ruční spuštění tlačítkem
 
+concurrency: 
+  group: google-sheets-write
+  cancel-in-progress: false
+
 jobs:
   scrape-and-update:
     runs-on: ubuntu-latest

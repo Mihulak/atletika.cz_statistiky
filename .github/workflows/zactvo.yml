@@ -3,7 +3,7 @@ name: Denní update statistik - ŽACTVO
 on:
   schedule:
     # 6 běhů denně (UTC časy), rozestup si nechte, ale concurrency to jistí
-    - cron: '5 9,12,15,18,21 * * *'
+    - cron: '5 5,10,13,16,20 * * *'
   workflow_dispatch:  # umožní ruční spuštění tlačítkem
 
 # TOTO JE KLÍČOVÉ - ZAJISTÍ, ŽE POBĚŽÍ JEN JEDEN SKRIPT NARÁZ

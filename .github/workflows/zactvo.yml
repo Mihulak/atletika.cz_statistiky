@@ -1,9 +1,9 @@
-name: Denní update statistik - ŽACTVO
+name: 1. Import Zactvo
 
 on:
   schedule:
-    # 6 běhů denně (UTC časy), rozestup si nechte, ale concurrency to jistí
-    - cron: '5 5,10,13,16,20 * * *'
+    # Startuje proces 5x denně
+    - cron: '40 5,10,13,16,20 * * *'
   workflow_dispatch:  # umožní ruční spuštění tlačítkem
 
 jobs:

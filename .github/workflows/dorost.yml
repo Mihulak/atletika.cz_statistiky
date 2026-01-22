@@ -1,29 +1,28 @@
-name: Denní update statistik - DOROST
+name: 2. Import Dorost
 
 on:
-  schedule:
-    # Spustí se každý den v 6:00 ráno UTC
-    - cron: '11 5,10,13,16,20 * * *'
-  workflow_dispatch:  # umožní ruční spuštění tlačítkem
+  workflow_run:
+    workflows: ["1. Import Zactvo"] # Musí přesně odpovídat jménu v zactvo.yml
+    types:
+      - completed
+  workflow_dispatch:
 
 jobs:
   scrape-and-update:
+    # Spustit jen pokud Žactvo dopadlo dobře (success)
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
-    
     steps:
       - name: Stáhnout kód
         uses: actions/checkout@v3
-
       - name: Nastavit Python
         uses: actions/setup-python@v4
         with:
           python-version: '3.12'
-
       - name: Instalovat knihovny
         run: |
           pip install -r requirements.txt
           playwright install chromium
-
       - name: Spustit skript
         env:
           GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}

@@ -208,4 +208,53 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
         data = full_df[full_df["Cilovy_List"] == gender_label].copy()
         
         if "Cilovy_List" in data.columns: del data["Cilovy_List"]
-        data = data.fi
+        data = data.fillna("")
+        
+        if not data.empty:
+            try:
+                try: ws = spreadsheet.worksheet(sheet_name)
+                except: ws = spreadsheet.add_worksheet(title=sheet_name, rows=1000, cols=20)
+                
+                ws.clear()
+                ws.update(range_name="A1", values=[data.columns.tolist()] + data.values.tolist())
+                
+                ws.update_acell("K1", "=NOW()")
+                cached_time = ws.acell("K1").value
+                ws.update_acell("J1", f"Aktualizace: {cached_time}")
+                ws.update_acell("K1", "")
+
+                print(f"   ✅ Uloženo: {sheet_name} ({len(data)} řádků)")
+            except Exception as e: print(f"   ❌ Chyba zápisu {sheet_name}: {e}")
+        else:
+            print(f"   ⚠️ {sheet_name}: Prázdné.")
+
+def run():
+    print(f"🚀 START: Import DOROST (Top List + MČR Filter)")
+
+    creds_json = os.environ.get("GOOGLE_CREDENTIALS")
+    if not creds_json:
+         if os.path.exists("credentials.json"):
+             with open("credentials.json") as f: creds_json = f.read()
+         else: raise ValueError("Chybí klíč!")
+             
+    creds = ServiceAccountCredentials.from_json_keyfile_dict(json.loads(creds_json), ["https://spreadsheets.google.com/feeds", "https://www.googleapis.com/auth/drive"])
+    client = gspread.authorize(creds)
+    
+    try: spreadsheet = client.open(NAZEV_TABULKY)
+    except: print(f"❌ Tabulka '{NAZEV_TABULKY}' neexistuje!"); return
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        page = browser.new_page()
+        page.goto("https://online.atletika.cz/kalendar/rozsirene-hledani/")
+        page.wait_for_timeout(3000)
+        
+        for prefix, search_text in DISCIPLINY.items():
+            process_discipline(page, spreadsheet, prefix, search_text)
+            
+        browser.close()
+
+    print("\\n🏁 VŠECHNO HOTOVO.")
+
+if __name__ == "__main__":
+    run()

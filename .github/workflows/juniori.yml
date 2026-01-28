@@ -9,7 +9,6 @@ on:
 
 jobs:
   scrape-and-update:
-  if: false  # <--- TOHLE STAČÍ PŘIDAT (celý job se přeskočí)
     # Spustit jen pokud Dorost dopadl dobře
     if: ${{ github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest

@@ -3,7 +3,7 @@ name: 1. Import Zactvo
 on:
   schedule:
     # Startuje proces 5x denně
-    - cron: '40 5,10,13,16,20 * * *'
+    - cron: '40 5,20 * * *'
   workflow_dispatch:  # umožní ruční spuštění tlačítkem
 
 jobs:

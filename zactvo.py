@@ -165,18 +165,22 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
         return
 
     # 🔥 PODMÍNĚNÉ ŘAZENÍ DLE VÝKONU 🔥
-    target_order = "Ano"  # Default pro běhy
-    if disc_prefix in SKOKY:
-        target_order = "Ne"  # Pro skoky explicitně NE (chceme chronologicky/vše)
-
+    # Na webu je to <select id="sort" name="sort">, Ano=1, Ne=0
     try:
-        if page.locator("select#order").count() > 0:
-            page.select_option("select#order", label=target_order)
-            print(f"   👉 Nastaveno řazení: {target_order}")
+        if disc_prefix in SKOKY:
+            page.select_option("select#sort", value="0")  # Ne
+            print("   👉 Nastaveno řazení: Ne")
         else:
-            print("   ⚠️ Warning: Select pro řazení nenalezen.")
-    except:
-        print("   ⚠️ Chyba při nastavování řazení.")
+            page.select_option("select#sort", value="1")  # Ano
+            print("   👉 Nastaveno řazení: Ano")
+
+        # LOG (bezpečné ověření, pouze čtení)
+        v = page.locator("select#sort").input_value()
+        v_txt = "Ano" if v == "1" else ("Ne" if v == "0" else v)
+        print(f"   🔎 Kontrola řazení (select#sort): value={v} ({v_txt})")
+
+    except Exception as e:
+        print(f"   ⚠️ Chyba při nastavování řazení (select#sort): {e}")
 
     page.wait_for_timeout(500)
 

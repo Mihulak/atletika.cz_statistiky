@@ -10,7 +10,8 @@ on:
 jobs:
   scrape-and-update:
     # Spustit jen pokud Dorost dopadl dobře
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    if: false
+    # if: ${{ github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - name: Stáhnout kód

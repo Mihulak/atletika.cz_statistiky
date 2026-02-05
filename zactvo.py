@@ -15,12 +15,12 @@ ROCNIKY_HLEDANI = ["11", "12", "13", "14"]
 
 # Seznam disciplín
 DISCIPLINY = {
-    "60m": "20",
-    "150m": "50", 
-    "300m": "70",
-    "800m": "110",
-    "DÁLKA": "1310",
-    "VÝŠKA": "1340"
+    "60m": "60 m",
+    "150m": "150 m",
+    "300m": "300 m",
+    "800m": "800 m",
+    "DÁLKA": "Dálka",
+    "VÝŠKA": "Výška"
 }
 
 # Definice, co jsou skoky (pro přepínání řazení)
@@ -132,12 +132,6 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
     except:
         pass
     page.wait_for_timeout(1000)
-
-    # wait_for_selector: Čeká dokud se objeví PRVNI <option> v dropdownu
-    page.wait_for_selector("select#discipline", state="attached", timeout=10000)  
-    
-    # wait_for_function: Čeká dokud select neobsahuje >10 options (plně načtený)
-    page.wait_for_function("document.querySelector('select#discipline').options.length > 10")
 
     found_val = None
 
@@ -360,5 +354,3 @@ def run():
 
 if __name__ == "__main__":
     run()
-
-

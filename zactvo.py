@@ -134,11 +134,11 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
     page.wait_for_timeout(1000)
 
     # wait_for_selector: Čeká dokud se objeví PRVNI <option> v dropdownu
-    page.wait_for_selector("select#discipline option", state="visible", timeout=10000)
-
+    page.wait_for_selector("select#discipline", state="attached", timeout=10000)  
+    
     # wait_for_function: Čeká dokud select neobsahuje >10 options (plně načtený)
     page.wait_for_function("document.querySelector('select#discipline').options.length > 10")
-    
+
     found_val = None
 
     # Hledání disciplíny
@@ -360,4 +360,5 @@ def run():
 
 if __name__ == "__main__":
     run()
+
 

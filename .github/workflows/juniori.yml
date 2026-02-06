@@ -12,18 +12,24 @@ jobs:
     # Spustit jen pokud Dorost dopadl dobře
     # if: false
     if: ${{ github.event.workflow_run.conclusion == 'success' }}
-    runs-on: ubuntu-latest
+    
+    runs-on: ubuntu-latest  # poslední verze
+    timeout-minutes: 20    # timeout proti zaseknutí
+    
     steps:
       - name: Stáhnout kód
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4  # v4 místo v3
+
       - name: Nastavit Python
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v5  # v5 místo v4
         with:
           python-version: '3.12'
+
       - name: Instalovat knihovny
         run: |
           pip install -r requirements.txt
-          playwright install chromium
+          playwright install --with-deps chromium  # ← PŘIDÁNO: --with-deps
+
       - name: Spustit skript
         env:
           GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}

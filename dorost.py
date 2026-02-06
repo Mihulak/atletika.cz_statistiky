@@ -285,7 +285,7 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
                 ws.clear()
                 ws.update(range_name="A1", values=[data.columns.tolist()] + data.values.tolist())
 
-                ws.update_acell("J1", f"Aktualizace: {datetime.now().strftime('%H:%M:%S')}")
+                ws.update_acell("J1", f"Aktualizace: {datetime.now().strftime('%d.%m.%Y - %H:%M:%S')}")
                 print(f"   ✅ Uloženo: {sheet_name} ({len(data)} řádků)", flush=True)
             except Exception as e: print(f"   ❌ Chyba zápisu {sheet_name}: {e}", flush=True)
         else:

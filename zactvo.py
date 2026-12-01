@@ -133,7 +133,7 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
         pass
     page.wait_for_timeout(1000)
     
-    page.wait_for_selector("select#discipline", state="attached", timeout=15000)
+    page.wait_for_selector("select#discipline", state="attached", timeout=45000)
     page.wait_for_function("document.querySelector('select#discipline').options.length > 50", timeout=15000)
     print(f"   🔍 Načteno options: {len(page.locator('select#discipline option').all())}")
 

@@ -28,7 +28,7 @@ jobs:
       - name: Instalovat knihovny
         run: |
           pip install -r requirements.txt
-          playwright install --with-deps chromium  # ← PŘIDÁNO: --with-deps
+          playwright install chromium  # ← ODSTRANĚNO: --with-deps
 
       - name: Spustit skript
         env:

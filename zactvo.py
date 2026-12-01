@@ -11,7 +11,7 @@ from oauth2client.service_account import ServiceAccountCredentials
 
 # --- KONFIGURACE ---
 NAZEV_TABULKY = "IMPORT - Atletika.cz"
-ROCNIKY_HLEDANI = ["11", "12", "13", "14"]
+ROCNIKY_HLEDANI = ["12", "13", "14", "15"]
 
 # Seznam disciplín
 DISCIPLINY = {
@@ -151,9 +151,9 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
     else:
         # Fallback - zkusíme přepnout sezónu tam a zpět, někdy to pomůže načíst seznam
         print(f"   ⚠️ '{disc_search_text}' nenalezena napoprvé. Zkouším refresh sezóny...")
-        page.select_option("select#season", label="2025")
-        page.wait_for_timeout(1000)
         page.select_option("select#season", label="2026")
+        page.wait_for_timeout(1000)
+        page.select_option("select#season", label="2027")
         page.wait_for_timeout(1000)
 
         for opt in page.locator("select#discipline option").all():
@@ -193,9 +193,39 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
     # --- 2. CYKLUS PŘES ROČNÍKY ---
     for rocnik in ROCNIKY_HLEDANI:
 
+        # ========== SEZÓNA 2027 ==========
+        page.select_option("select#season", label="2027")
+        page.wait_for_timeout(500)
+        page.fill("input#year", rocnik)
+
+        if disc_prefix in SKOKY:
+            # Skoky: proklik kategorií (chlapi + holky)
+            for cat in (KATEGORIE_CHLAPCI + KATEGORIE_DIVKY):
+                try:
+                    page.select_option("select#category", label=cat)
+                except:
+                    print(f"   ⚠️ Kategorie '{cat}' se nepodařila nastavit (2027/{rocnik}).")
+                    continue
+
+                page.click("input[type='submit']")
+                page.wait_for_timeout(1000)
+
+                df_27 = download_all_available_pages(page, 2027)
+                if not df_27.empty:
+                    df_27["Zdroj_Kategorie"] = cat
+                    raw_data.append(df_27)
+        else:
+            # Běhy: beze změny
+            page.click("input[type='submit']")
+            page.wait_for_timeout(1000)
+
+            df_27 = download_all_available_pages(page, 2027)
+            if not df_27.empty:
+                raw_data.append(df_27)
+
         # ========== SEZÓNA 2026 ==========
         page.select_option("select#season", label="2026")
-        page.wait_for_timeout(500)
+        page.wait_for_timeout(1500)
         page.fill("input#year", rocnik)
 
         if disc_prefix in SKOKY:
@@ -223,36 +253,6 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
             if not df_26.empty:
                 raw_data.append(df_26)
 
-        # ========== SEZÓNA 2025 ==========
-        page.select_option("select#season", label="2025")
-        page.wait_for_timeout(1500)
-        page.fill("input#year", rocnik)
-
-        if disc_prefix in SKOKY:
-            # Skoky: proklik kategorií (chlapi + holky)
-            for cat in (KATEGORIE_CHLAPCI + KATEGORIE_DIVKY):
-                try:
-                    page.select_option("select#category", label=cat)
-                except:
-                    print(f"   ⚠️ Kategorie '{cat}' se nepodařila nastavit (2025/{rocnik}).")
-                    continue
-
-                page.click("input[type='submit']")
-                page.wait_for_timeout(1000)
-
-                df_25 = download_all_available_pages(page, 2025)
-                if not df_25.empty:
-                    df_25["Zdroj_Kategorie"] = cat
-                    raw_data.append(df_25)
-        else:
-            # Běhy: beze změny
-            page.click("input[type='submit']")
-            page.wait_for_timeout(1000)
-
-            df_25 = download_all_available_pages(page, 2025)
-            if not df_25.empty:
-                raw_data.append(df_25)
-
     # --- 3. ZPRACOVÁNÍ A FILTRACE ---
     if not raw_data:
         print(f"   ⚠️ Žádná data pro {disc_prefix}.")
@@ -261,13 +261,13 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
     full_df = pd.concat(raw_data, ignore_index=True)
     full_df["Datum_Obj"] = full_df["Datum"].apply(parse_czech_date)
 
-    # Filtr: Prosinec 2025 + Celý rok 2026
+    # Filtr: Prosinec 2026 + Celý rok 2027
     def is_mcr_valid(d):
         if d is None:
             return False
-        if d.year == 2025 and d.month == 12:
+        if d.year == 2026 and d.month == 12:
             return True
-        if d.year == 2026:
+        if d.year == 2027:
             return True
         return False
 
@@ -358,5 +358,3 @@ def run():
 
 if __name__ == "__main__":
     run()
-
-

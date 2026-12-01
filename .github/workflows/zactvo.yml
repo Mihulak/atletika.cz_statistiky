@@ -26,4 +26,4 @@ jobs:
       - name: Spustit skript
         env:
           GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
-        run: python zactvo.py
+        run: python -u zactvo.py

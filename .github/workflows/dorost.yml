@@ -10,8 +10,8 @@ on:
 jobs:
   scrape-and-update:
     # Spustit jen pokud Žactvo dopadlo dobře (success)
-    # if: false
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    if: false
+    # if: ${{ github.event.workflow_run.conclusion == 'success' }}
     
     runs-on: ubuntu-latest  # poslední verze
     timeout-minutes: 20    # timeout proti zaseknutí

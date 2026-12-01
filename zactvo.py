@@ -153,8 +153,8 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
         print(f"   ⚠️ '{disc_search_text}' nenalezena napoprvé. Zkouším refresh sezóny...")
         page.select_option("select#season", label="2026")
         page.wait_for_timeout(1000)
-        page.select_option("select#season", label="2027")
-        page.wait_for_timeout(1000)
+#        page.select_option("select#season", label="2027")
+#        page.wait_for_timeout(1000)
 
         for opt in page.locator("select#discipline option").all():
             txt = opt.text_content().strip()
@@ -194,34 +194,34 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
     for rocnik in ROCNIKY_HLEDANI:
 
         # ========== SEZÓNA 2027 ==========
-        page.select_option("select#season", label="2027")
-        page.wait_for_timeout(500)
-        page.fill("input#year", rocnik)
-
-        if disc_prefix in SKOKY:
-            # Skoky: proklik kategorií (chlapi + holky)
-            for cat in (KATEGORIE_CHLAPCI + KATEGORIE_DIVKY):
-                try:
-                    page.select_option("select#category", label=cat)
-                except:
-                    print(f"   ⚠️ Kategorie '{cat}' se nepodařila nastavit (2027/{rocnik}).")
-                    continue
-
-                page.click("input[type='submit']")
-                page.wait_for_timeout(1000)
-
-                df_27 = download_all_available_pages(page, 2027)
-                if not df_27.empty:
-                    df_27["Zdroj_Kategorie"] = cat
-                    raw_data.append(df_27)
-        else:
-            # Běhy: beze změny
-            page.click("input[type='submit']")
-            page.wait_for_timeout(1000)
-
-            df_27 = download_all_available_pages(page, 2027)
-            if not df_27.empty:
-                raw_data.append(df_27)
+#        page.select_option("select#season", label="2027")
+#        page.wait_for_timeout(500)
+#        page.fill("input#year", rocnik)
+#
+#        if disc_prefix in SKOKY:
+#            # Skoky: proklik kategorií (chlapi + holky)
+#            for cat in (KATEGORIE_CHLAPCI + KATEGORIE_DIVKY):
+#                try:
+#                    page.select_option("select#category", label=cat)
+#                except:
+#                    print(f"   ⚠️ Kategorie '{cat}' se nepodařila nastavit (2027/{rocnik}).")
+#                    continue
+#
+#                page.click("input[type='submit']")
+#                page.wait_for_timeout(1000)
+#
+#                df_27 = download_all_available_pages(page, 2027)
+#                if not df_27.empty:
+#                    df_27["Zdroj_Kategorie"] = cat
+#                    raw_data.append(df_27)
+#        else:
+#            # Běhy: beze změny
+#            page.click("input[type='submit']")
+#            page.wait_for_timeout(1000)
+#
+#            df_27 = download_all_available_pages(page, 2027)
+#            if not df_27.empty:
+#                raw_data.append(df_27)
 
         # ========== SEZÓNA 2026 ==========
         page.select_option("select#season", label="2026")

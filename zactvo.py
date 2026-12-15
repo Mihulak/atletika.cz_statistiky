@@ -50,6 +50,51 @@ KATEGORIE_DIVKY = [
 def log(msg):
     print(f"[{datetime.now().strftime('%H:%M:%S')}] {msg}", flush=True)
 
+def wait_for_page_ready(page, timeout=8000, settle_ms=200):
+    """
+    Dynamicky počká na načtení dokumentu a ustálení obsahu celé stránky/tabulky.
+    Při překročení timeoutu nespadne, aby skript mohl bezpečně pokračovat.
+    """
+    try:
+        page.wait_for_load_state("domcontentloaded", timeout=timeout)
+        page.wait_for_function("document.readyState === 'complete'", timeout=timeout)
+    except Exception:
+        pass
+
+    deadline = time.monotonic() + (timeout / 1000.0)
+    last_sig = None
+    stable_since = None
+
+    while time.monotonic() < deadline:
+        try:
+            sig = page.evaluate(
+                """() => {
+                    const tables = Array.from(document.querySelectorAll('table'));
+                    const target = tables.find(t => {
+                        const txt = t.innerText || '';
+                        return txt.includes('Výkon') && txt.includes('Datum');
+                    });
+                    const bodyLen = (document.body && document.body.innerText) ? document.body.innerText.length : 0;
+                    const tblLen = target ? (target.innerText || '').length : 0;
+                    const rowsCount = target ? target.querySelectorAll('tr').length : 0;
+                    return `${document.readyState}|${bodyLen}|${rowsCount}|${tblLen}`;
+                }"""
+            )
+        except Exception:
+            sig = None
+
+        now = time.monotonic()
+        if sig is not None and sig == last_sig:
+            if stable_since is None:
+                stable_since = now
+            elif (now - stable_since) * 1000 >= settle_ms:
+                return
+        else:
+            last_sig = sig
+            stable_since = None
+
+        time.sleep(0.05)
+
 def parse_czech_date(date_str):
     try:
         return datetime.strptime(str(date_str).strip(), "%d.%m.%Y")
@@ -119,7 +164,7 @@ def download_all_available_pages(page, rok, ctx=""):
             next_btn = page.locator("a:text-is('›')").first
             if next_btn.is_visible():
                 next_btn.click()
-                page.wait_for_timeout(500)
+                wait_for_page_ready(page, timeout=6000, settle_ms=150)
             else:
                 break
         except Exception as e:
@@ -145,7 +190,7 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
         log("   🏟️ Nastaven typ: Halová")
     except Exception as e:
         log(f"   ⚠️ Chyba při nastavení Halová: {e}")
-    page.wait_for_timeout(1000)
+    wait_for_page_ready(page, timeout=6000, settle_ms=150)
 
     # 3. DISCIPLÍNA
     log("   ⏳ Čekám na select#discipline...")
@@ -166,10 +211,10 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
         log(f"   🎯 Vybrána disciplína '{disc_search_text}' (value={found_val})")
     else:
         log(f"   ⚠️ '{disc_search_text}' nenalezena napoprvé. Zkouším znovu bez přepínání sezóny...")
-        page.wait_for_timeout(1000)
+        wait_for_page_ready(page, timeout=5000, settle_ms=150)
 #        # Pro rok 2027 případně odkomentovat:
 #        # page.select_option("select#season", label="2027")
-#        # page.wait_for_timeout(1000)
+#        # wait_for_page_ready(page, timeout=6000, settle_ms=150)
 
         for opt in page.locator("select#discipline option").all():
             txt = opt.text_content().strip()
@@ -200,7 +245,7 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
     except Exception as e:
         log(f"   ⚠️ Chyba při nastavování řazení (select#sort): {e}")
 
-    page.wait_for_timeout(500)
+    wait_for_page_ready(page, timeout=5000, settle_ms=150)
 
     raw_data = []
 
@@ -220,7 +265,7 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
                     continue
 
                 page.click("input[type='submit']")
-                page.wait_for_timeout(1000)
+                wait_for_page_ready(page, timeout=7000, settle_ms=150)
 
                 df_26 = download_all_available_pages(page, 2026, ctx=f"{disc_prefix}/{rocnik}/{cat}")
                 if not df_26.empty:
@@ -230,7 +275,7 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
             if idx > 0:
                 log(f"   🖱️ Klikám FILTRUJ pro ročník {rocnik}...")
                 page.click("input[type='submit']")
-                page.wait_for_timeout(1000)
+                wait_for_page_ready(page, timeout=7000, settle_ms=150)
 
             df_26 = download_all_available_pages(page, 2026, ctx=f"{disc_prefix}/{rocnik}")
             if not df_26.empty:
@@ -326,7 +371,7 @@ def run():
         page = browser.new_page()
         log("🌐 Otevírám stránku...")
         page.goto("https://online.atletika.cz/kalendar/rozsirene-hledani/")
-        page.wait_for_timeout(3000)
+        wait_for_page_ready(page, timeout=10000)
 
         for prefix, search_text in DISCIPLINY.items():
             process_discipline(page, spreadsheet, prefix, search_text)

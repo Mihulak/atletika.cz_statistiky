@@ -11,6 +11,7 @@ from oauth2client.service_account import ServiceAccountCredentials
 
 # --- KONFIGURACE ---
 NAZEV_TABULKY = "IMPORT - Atletika.cz"
+NAZEV_LISTU_OVLADANI = "OVLÁDÁNÍ"
 ROCNIKY_HLEDANI = ["12", "13", "14", "15"]
 
 # Seznam disciplín (v novém pořadí: dálka, běhy, výška)
@@ -49,6 +50,89 @@ KATEGORIE_DIVKY = [
 
 def log(msg):
     print(f"[{datetime.now().strftime('%H:%M:%S')}] {msg}", flush=True)
+
+def parse_bool(val):
+    if isinstance(val, bool):
+        return val
+    if val is None:
+        return False
+    s = str(val).strip().lower()
+    return s in {"true", "1", "ano", "yes", "x", "✓", "✔"}
+
+def load_control_settings(spreadsheet):
+    """
+    Načte z listu OVLÁDÁNÍ nastavení pro jednotlivé disciplíny:
+    vrátí slovník { "DÁLKA": {"ŽÁCI": True, "ŽÁKYNĚ": False}, ... }
+    """
+    default_settings = {
+        prefix: {"ŽÁCI": True, "ŽÁKYNĚ": True}
+        for prefix in DISCIPLINY
+    }
+
+    try:
+        ws = spreadsheet.worksheet(NAZEV_LISTU_OVLADANI)
+    except Exception as e:
+        log(f"⚠️ List '{NAZEV_LISTU_OVLADANI}' nenalezen ({e}). Použiji výchozí nastavení (vše zapnuto).")
+        return default_settings
+
+    try:
+        rows = ws.get_all_records()
+    except Exception as e:
+        log(f"⚠️ Nepodařilo se přečíst řádky z '{NAZEV_LISTU_OVLADANI}' ({e}). Použiji výchozí nastavení.")
+        return default_settings
+
+    if not rows:
+        log(f"⚠️ List '{NAZEV_LISTU_OVLADANI}' je prázdný. Použiji výchozí nastavení.")
+        return default_settings
+
+    settings = {
+        prefix: {"ŽÁCI": False, "ŽÁKYNĚ": False}
+        for prefix in DISCIPLINY
+    }
+
+    # Mapování názvů disciplín (včetně případných variant v tabulce)
+    alias_map = {}
+    for prefix, search_text in DISCIPLINY.items():
+        alias_map[prefix.strip().lower()] = prefix
+        alias_map[search_text.strip().lower()] = prefix
+        alias_map[search_text.replace(" ", "").strip().lower()] = prefix
+
+    for row in rows:
+        # Najdi sloupec disciplíny (např. 'Disciplína', 'Disciplina', 'Název' nebo první hodnotu)
+        disc_raw = None
+        for key in ["Disciplína", "Disciplina", "disciplína", "disciplina", "Název", "název"]:
+            if key in row and str(row[key]).strip():
+                disc_raw = str(row[key]).strip()
+                break
+        if disc_raw is None and row:
+            first_key = next(iter(row))
+            disc_raw = str(row[first_key]).strip()
+
+        if not disc_raw:
+            continue
+
+        prefix = alias_map.get(disc_raw.lower())
+        if not prefix:
+            continue
+
+        # Najdi sloupce pro ŽÁCI a ŽÁKYNĚ (bez ohledu na velikost písmen / diakritiku)
+        zaci_val = False
+        zakyn_val = False
+        for k, v in row.items():
+            k_norm = str(k).strip().lower()
+            if k_norm in {"žáci", "zaci", "chlapci", "muži", "muzi"}:
+                zaci_val = parse_bool(v)
+            elif k_norm in {"žákyně", "zakyně", "zakyně", "zakyn", "dívky", "divky", "ženy", "zeny"}:
+                zakyn_val = parse_bool(v)
+
+        settings[prefix] = {"ŽÁCI": zaci_val, "ŽÁKYNĚ": zakyn_val}
+
+    log(f"🎛️ Načteno nastavení z listu '{NAZEV_LISTU_OVLADANI}':")
+    for prefix in DISCIPLINY:
+        s = settings[prefix]
+        log(f"   • {prefix}: ŽÁCI={'ANO' if s['ŽÁCI'] else 'NE'}, ŽÁKYNĚ={'ANO' if s['ŽÁKYNĚ'] else 'NE'}")
+
+    return settings
 
 def get_page_signature(page):
     try:
@@ -198,8 +282,13 @@ def download_all_available_pages(page, rok, ctx=""):
         return merged
     return pd.DataFrame()
 
-def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
-    log(f"🔹 ZPRACOVÁVÁM: {disc_prefix} (hledám '{disc_search_text}')...")
+def process_discipline(page, spreadsheet, disc_prefix, disc_search_text, enabled_genders):
+    active_genders = [g for g, enabled in enabled_genders.items() if enabled]
+    if not active_genders:
+        log(f"⏭️ Přeskakuji {disc_prefix} (v listu '{NAZEV_LISTU_OVLADANI}' není zaškrtnuté žádné pohlaví).")
+        return
+
+    log(f"🔹 ZPRACOVÁVÁM: {disc_prefix} (hledám '{disc_search_text}', pohlaví: {', '.join(active_genders)})...")
 
     # 1. ROČNÍK ATLETA jako první (bez čekání, sám nespouští filtr)
     page.fill("input#year", ROCNIKY_HLEDANI[0])
@@ -236,10 +325,6 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
     else:
         log(f"   ⚠️ '{disc_search_text}' nenalezena napoprvé. Zkouším znovu bez přepínání sezóny...")
         wait_for_page_ready(page, timeout=6000, settle_ms=100)
-#        # Pro rok 2027 případně odkomentovat:
-#        # before_27 = get_page_signature(page)
-#        # page.select_option("select#season", label="2027")
-#        # wait_for_page_ready(page, timeout=8000, settle_ms=100, prev_sig=before_27)
 
         for opt in page.locator("select#discipline option").all():
             txt = opt.text_content().strip()
@@ -277,15 +362,20 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
 
     raw_data = []
 
-    # --- 2. CYKLUS PŘES ROČNÍKY A VŠECHNY KATEGORIE ---
-    all_cats = KATEGORIE_CHLAPCI + KATEGORIE_DIVKY
+    # Vyber jen kategorie odpovídající zaškrtnutým pohlavím
+    cats_to_check = []
+    if enabled_genders.get("ŽÁCI"):
+        cats_to_check.extend(KATEGORIE_CHLAPCI)
+    if enabled_genders.get("ŽÁKYNĚ"):
+        cats_to_check.extend(KATEGORIE_DIVKY)
 
+    # --- 2. CYKLUS PŘES ROČNÍKY A VYBRANÉ KATEGORIE ---
     for idx, rocnik in enumerate(ROCNIKY_HLEDANI):
         page.fill("input#year", rocnik)
         log(f"   📅 Ročník atleta: {rocnik} (idx={idx})")
 
-        for c_idx, cat in enumerate(all_cats, start=1):
-            log(f"   🏷️ [{rocnik} | {c_idx}/{len(all_cats)}] Kategorie: {cat}")
+        for c_idx, cat in enumerate(cats_to_check, start=1):
+            log(f"   🏷️ [{rocnik} | {c_idx}/{len(cats_to_check)}] Kategorie: {cat}")
             before_cat = get_page_signature(page)
             try:
                 page.select_option("select#category", label=cat)
@@ -343,7 +433,7 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
         if c in full_df.columns:
             del full_df[c]
 
-    for gender_label in ["ŽÁCI", "ŽÁKYNĚ"]:
+    for gender_label in active_genders:
         sheet_name = f"{disc_prefix}_{gender_label}"
         data = full_df[full_df["Cilovy_List"] == gender_label].copy()
         del data["Cilovy_List"]
@@ -388,6 +478,8 @@ def run():
         log(f"❌ Tabulka '{NAZEV_TABULKY}' neexistuje!")
         return
 
+    control_settings = load_control_settings(spreadsheet)
+
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         page = browser.new_page()
@@ -396,7 +488,13 @@ def run():
         wait_for_page_ready(page, timeout=10000, settle_ms=150)
 
         for prefix, search_text in DISCIPLINY.items():
-            process_discipline(page, spreadsheet, prefix, search_text)
+            process_discipline(
+                page,
+                spreadsheet,
+                prefix,
+                search_text,
+                control_settings.get(prefix, {"ŽÁCI": True, "ŽÁKYNĚ": True})
+            )
 
         browser.close()
 

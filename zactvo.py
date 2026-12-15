@@ -47,6 +47,9 @@ KATEGORIE_DIVKY = [
     "Veteránky"
 ]
 
+def log(msg):
+    print(f"[{datetime.now().strftime('%H:%M:%S')}] {msg}", flush=True)
+
 def parse_czech_date(date_str):
     try:
         return datetime.strptime(str(date_str).strip(), "%d.%m.%Y")
@@ -82,33 +85,36 @@ def determine_gender(row):
 
     return "ŽÁKYNĚ"
 
-def download_all_available_pages(page, rok):
+def download_all_available_pages(page, rok, ctx=""):
     """
-    Stáhne VŠECHNY dostupné stránky (max 10, co web dovolí).
+    Stáhne VŠECHNY dostupné stránky (max 10, co web dovolí) s detailním logováním.
     """
     all_dfs = []
+    page_num = 0
 
     while True:
+        page_num += 1
         try:
             content = page.content()
             try:
                 tables = pd.read_html(io.StringIO(content))
-            except:
+            except Exception as e:
+                log(f"   ⚠️ {ctx} str.{page_num}: read_html bez tabulky ({e})")
                 break
 
             current_df = None
-
-            # Najdeme správnou tabulku
             for t in tables:
                 if "Výkon" in t.columns and "Datum" in t.columns:
                     current_df = t
                     break
 
             if current_df is None or current_df.empty:
+                log(f"   ℹ️ {ctx} str.{page_num}: prázdná/chybějící tabulka")
                 break
 
             current_df["Zdroj_Rok"] = rok
             all_dfs.append(current_df)
+            log(f"   📄 {ctx} str.{page_num}: načteno {len(current_df)} řádků")
 
             next_btn = page.locator("a:text-is('›')").first
             if next_btn.is_visible():
@@ -116,34 +122,39 @@ def download_all_available_pages(page, rok):
                 page.wait_for_timeout(500)
             else:
                 break
-        except:
+        except Exception as e:
+            log(f"   ❌ {ctx} str.{page_num}: výjimka v download_all_available_pages: {e}")
             break
 
     if all_dfs:
-        return pd.concat(all_dfs, ignore_index=True)
+        merged = pd.concat(all_dfs, ignore_index=True)
+        log(f"   📦 {ctx}: celkem spojeno {len(merged)} řádků přes {len(all_dfs)} str.")
+        return merged
     return pd.DataFrame()
 
 def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
-    print(f"\n🔹 ZPRACOVÁVÁM: {disc_prefix} (hledám '{disc_search_text}')...")
+    log(f"🔹 ZPRACOVÁVÁM: {disc_prefix} (hledám '{disc_search_text}')...")
 
     # 1. ROČNÍK ATLETA jako první (bez čekání, sám nespouští filtr)
     page.fill("input#year", ROCNIKY_HLEDANI[0])
+    log(f"   ✍️ Vyplněn úvodní ročník atleta: {ROCNIKY_HLEDANI[0]}")
 
     # 2. HALOVÁ
     try:
         page.select_option("select#type", label="Halová")
-    except:
-        pass
+        log("   🏟️ Nastaven typ: Halová")
+    except Exception as e:
+        log(f"   ⚠️ Chyba při nastavení Halová: {e}")
     page.wait_for_timeout(1000)
 
     # 3. DISCIPLÍNA
+    log("   ⏳ Čekám na select#discipline...")
     page.wait_for_selector("select#discipline", state="attached", timeout=45000)
     page.wait_for_function("document.querySelector('select#discipline').options.length > 50", timeout=15000)
-    print(f"   🔍 Načteno options: {len(page.locator('select#discipline option').all())}")
+    opts_count = len(page.locator("select#discipline option").all())
+    log(f"   🔍 Načteno options: {opts_count}")
 
     found_val = None
-
-    # Hledání disciplíny
     for opt in page.locator("select#discipline option").all():
         txt = opt.text_content().strip()
         if disc_search_text.lower() in txt.lower() and "př" not in txt.lower() and "chůze" not in txt.lower():
@@ -152,9 +163,9 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
 
     if found_val:
         page.select_option("select#discipline", value=found_val)
+        log(f"   🎯 Vybrána disciplína '{disc_search_text}' (value={found_val})")
     else:
-        # Bez přepínání sezóny tam/zpět – jen krátké dočkání a opakování hledání
-        print(f"   ⚠️ '{disc_search_text}' nenalezena napoprvé. Zkouším znovu bez přepínání sezóny...")
+        log(f"   ⚠️ '{disc_search_text}' nenalezena napoprvé. Zkouším znovu bez přepínání sezóny...")
         page.wait_for_timeout(1000)
 #        # Pro rok 2027 případně odkomentovat:
 #        # page.select_option("select#season", label="2027")
@@ -167,99 +178,67 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
                 break
         if found_val:
             page.select_option("select#discipline", value=found_val)
+            log(f"   🎯 Vybrána disciplína při 2. pokusu (value={found_val})")
 
     if not found_val:
-        print(f"❌ Chyba: Disciplína '{disc_search_text}' nenalezena. Přeskakuji.")
+        log(f"❌ Chyba: Disciplína '{disc_search_text}' nenalezena. Přeskakuji.")
         return
 
     # 4. ŘAZENÍ
-    # Na webu je to <select id="sort" name="sort">, Ano=1, Ne=0
     try:
         if disc_prefix in SKOKY:
             page.select_option("select#sort", value="0")  # Ne
-            print("   👉 Nastaveno řazení: Ne")
+            log("   👉 Nastaveno řazení: Ne")
         else:
             page.select_option("select#sort", value="1")  # Ano
-            print("   👉 Nastaveno řazení: Ano")
+            log("   👉 Nastaveno řazení: Ano")
 
-        # LOG (bezpečné ověření, pouze čtení)
         v = page.locator("select#sort").input_value()
         v_txt = "Ano" if v == "1" else ("Ne" if v == "0" else v)
-        print(f"   🔎 Kontrola řazení (select#sort): value={v} ({v_txt})")
+        log(f"   🔎 Kontrola řazení (select#sort): value={v} ({v_txt})")
 
     except Exception as e:
-        print(f"   ⚠️ Chyba při nastavování řazení (select#sort): {e}")
+        log(f"   ⚠️ Chyba při nastavování řazení (select#sort): {e}")
 
     page.wait_for_timeout(500)
 
     raw_data = []
 
     # --- 2. CYKLUS PŘES ROČNÍKY ---
-    for rocnik in ROCNIKY_HLEDANI:
-
-        # ========== SEZÓNA 2027 ==========
-#        page.select_option("select#season", label="2027")
-#        page.wait_for_timeout(500)
-#        page.fill("input#year", rocnik)
-#
-#        if disc_prefix in SKOKY:
-#            # Skoky: proklik kategorií (chlapi + holky)
-#            for cat in (KATEGORIE_CHLAPCI + KATEGORIE_DIVKY):
-#                try:
-#                    page.select_option("select#category", label=cat)
-#                except:
-#                    print(f"   ⚠️ Kategorie '{cat}' se nepodařila nastavit (2027/{rocnik}).")
-#                    continue
-#
-#                page.click("input[type='submit']")
-#                page.wait_for_timeout(1000)
-#
-#                df_27 = download_all_available_pages(page, 2027)
-#                if not df_27.empty:
-#                    df_27["Zdroj_Kategorie"] = cat
-#                    raw_data.append(df_27)
-#        else:
-#            # Běhy: beze změny
-#            page.click("input[type='submit']")
-#            page.wait_for_timeout(1000)
-#
-#            df_27 = download_all_available_pages(page, 2027)
-#            if not df_27.empty:
-#                raw_data.append(df_27)
-
-        # ========== SEZÓNA 2026 ==========
+    for idx, rocnik in enumerate(ROCNIKY_HLEDANI):
         page.fill("input#year", rocnik)
+        log(f"   📅 Ročník atleta: {rocnik} (idx={idx})")
 
         if disc_prefix in SKOKY:
-            # Skoky: proklik kategorií (chlapi + holky)
-            for cat in (KATEGORIE_CHLAPCI + KATEGORIE_DIVKY):
+            all_cats = KATEGORIE_CHLAPCI + KATEGORIE_DIVKY
+            for c_idx, cat in enumerate(all_cats, start=1):
+                log(f"   🏷️ [{rocnik} | {c_idx}/{len(all_cats)}] Kategorie: {cat}")
                 try:
                     page.select_option("select#category", label=cat)
-                except:
-                    print(f"   ⚠️ Kategorie '{cat}' se nepodařila nastavit (2026/{rocnik}).")
+                except Exception as e:
+                    log(f"   ⚠️ Kategorie '{cat}' se nepodařila nastavit (2026/{rocnik}): {e}")
                     continue
 
                 page.click("input[type='submit']")
                 page.wait_for_timeout(1000)
 
-                df_26 = download_all_available_pages(page, 2026)
+                df_26 = download_all_available_pages(page, 2026, ctx=f"{disc_prefix}/{rocnik}/{cat}")
                 if not df_26.empty:
                     df_26["Zdroj_Kategorie"] = cat
                     raw_data.append(df_26)
-       else:
-            # Běhy: u prvního ročníku (idx == 0, tedy "12") už filtr proběhl změnou boxů,
-            # proto FILTRUJ mačkáme až od dalšího ročníku ("13", "14", "15")
+        else:
             if idx > 0:
+                log(f"   🖱️ Klikám FILTRUJ pro ročník {rocnik}...")
                 page.click("input[type='submit']")
                 page.wait_for_timeout(1000)
 
-            df_26 = download_all_available_pages(page, 2026)
+            df_26 = download_all_available_pages(page, 2026, ctx=f"{disc_prefix}/{rocnik}")
             if not df_26.empty:
                 raw_data.append(df_26)
 
     # --- 3. ZPRACOVÁNÍ A FILTRACE ---
     if not raw_data:
-        print(f"   ⚠️ Žádná data pro {disc_prefix}.")
+        log(f"   ⚠️ Žádná data pro {disc_prefix}.")
         return
 
     full_df = pd.concat(raw_data, ignore_index=True)
@@ -279,19 +258,16 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
     full_df = full_df[full_df["Datum_Obj"].apply(is_mcr_valid)].copy()
 
     if original_count > len(full_df):
-        print(f"   ✂️ Vyfiltrováno {original_count - len(full_df)} starých výkonů.")
+        log(f"   ✂️ Vyfiltrováno {original_count - len(full_df)} starých výkonů.")
 
     full_df["Cilovy_List"] = full_df.apply(determine_gender, axis=1)
 
-    # 🔥 FINÁLNÍ TŘÍDĚNÍ V PANDAS 🔥
     if "Výkon" in full_df.columns:
         full_df["Sort"] = full_df["Výkon"].apply(clean_time)
 
         if disc_prefix in SKOKY:
-            # Skoky -> Největší výkon nahoře
             full_df = full_df.sort_values(by="Sort", ascending=False)
         else:
-            # Běhy -> Nejnižší čas nahoře
             full_df = full_df.sort_values(by="Sort", ascending=True)
 
         del full_df["Sort"]
@@ -300,7 +276,6 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
         if c in full_df.columns:
             del full_df[c]
 
-    # Uložení
     for gender_label in ["ŽÁCI", "ŽÁKYNĚ"]:
         sheet_name = f"{disc_prefix}_{gender_label}"
         data = full_df[full_df["Cilovy_List"] == gender_label].copy()
@@ -316,16 +291,15 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
 
                 ws.clear()
                 ws.update(range_name="A1", values=[data.columns.tolist()] + data.values.tolist())
-
                 ws.update_acell("J1", f"Aktualizace: {datetime.now().strftime('%d.%m.%Y - %H:%M:%S')}")
-                print(f"   ✅ Uloženo: {sheet_name} ({len(data)} řádků)")
+                log(f"   ✅ Uloženo: {sheet_name} ({len(data)} řádků)")
             except Exception as e:
-                print(f"   ❌ Chyba zápisu {sheet_name}: {e}")
+                log(f"   ❌ Chyba zápisu {sheet_name}: {e}")
         else:
-            print(f"   ⚠️ {sheet_name}: Prázdné (po filtraci).")
+            log(f"   ⚠️ {sheet_name}: Prázdné (po filtraci).")
 
 def run():
-    print(f"🚀 START: Import (Běhy=Ano, Skoky=Ne)")
+    log("🚀 START: Import (Běhy=Ano, Skoky=Ne)")
 
     creds_json = os.environ.get("GOOGLE_CREDENTIALS")
     if not creds_json:
@@ -344,12 +318,13 @@ def run():
     try:
         spreadsheet = client.open(NAZEV_TABULKY)
     except:
-        print(f"❌ Tabulka '{NAZEV_TABULKY}' neexistuje!")
+        log(f"❌ Tabulka '{NAZEV_TABULKY}' neexistuje!")
         return
 
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         page = browser.new_page()
+        log("🌐 Otevírám stránku...")
         page.goto("https://online.atletika.cz/kalendar/rozsirene-hledani/")
         page.wait_for_timeout(3000)
 
@@ -358,7 +333,7 @@ def run():
 
         browser.close()
 
-    print("\n🏁 VŠECHNO HOTOVO.")
+    log("🏁 VŠECHNO HOTOVO.")
 
 if __name__ == "__main__":
     run()

@@ -63,11 +63,17 @@ def load_control_settings(spreadsheet):
     """
     Načte z listu OVLÁDÁNÍ nastavení pro jednotlivé disciplíny:
     vrátí slovník { "DÁLKA": {"ŽÁCI": True, "ŽÁKYNĚ": False}, ... }
+    Při USE_CONTROL_SHEET=false ignoruje list OVLÁDÁNÍ a zapne vše.
     """
     default_settings = {
         prefix: {"ŽÁCI": True, "ŽÁKYNĚ": True}
         for prefix in DISCIPLINY
     }
+
+    use_control = os.environ.get("USE_CONTROL_SHEET", "true").strip().lower() in {"1", "true", "yes", "ano"}
+    if not use_control:
+        log("🤖 Automatický běh (USE_CONTROL_SHEET=false): ignoruje se karta OVLÁDÁNÍ, stahuje se vše.")
+        return default_settings
 
     try:
         ws = spreadsheet.worksheet(NAZEV_LISTU_OVLADANI)

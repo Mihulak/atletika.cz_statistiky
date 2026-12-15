@@ -309,6 +309,12 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
                 page.click("input[type='submit']")
                 wait_for_page_ready(page, timeout=8000, settle_ms=100, prev_sig=before_submit)
 
+            # U běhů ještě krátce dočkáme na případné vykreslení tabulky Výkon/Datum
+            try:
+                page.wait_for_selector("table", timeout=3000)
+            except Exception:
+                pass
+
             df_26 = download_all_available_pages(page, 2026, ctx=f"{disc_prefix}/{rocnik}")
             if not df_26.empty:
                 raw_data.append(df_26)

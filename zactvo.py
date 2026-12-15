@@ -303,8 +303,17 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
                     df_26["Zdroj_Kategorie"] = cat
                     raw_data.append(df_26)
         else:
+            if idx == 0:
+                before_cat = get_page_signature(page)
+                try:
+                    page.select_option("select#category", label=re.compile(r"^vše$", re.IGNORECASE))
+                    wait_for_page_ready(page, timeout=8000, settle_ms=100, prev_sig=before_cat)
+                except Exception as e:
+                    log(f"   ⚠️ Nepodařilo se nastavit kategorii 'VŠE': {e}")
+
             cat_txt = page.locator("select#category option:checked").text_content()
             log(f"   🏷️ Kategorie v select#category u běhu: '{cat_txt}'")
+
             if idx > 0:
                 log(f"   🖱️ Klikám FILTRUJ pro ročník {rocnik}...")
                 before_submit = get_page_signature(page)
@@ -317,7 +326,7 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
                 log(f"   🔎 Diagnostika {disc_prefix}/{rocnik}: {body_snip}")
             else:
                 raw_data.append(df_26)
-                
+
     # --- 3. ZPRACOVÁNÍ A FILTRACE ---
     if not raw_data:
         log(f"   ⚠️ Žádná data pro {disc_prefix}.")

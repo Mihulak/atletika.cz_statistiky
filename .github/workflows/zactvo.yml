@@ -6,24 +6,25 @@ on:
 
 jobs:
   scrape-and-update:
-    runs-on: ubuntu-latest  # poslední verze
-    timeout-minutes: 20    # timeout proti zaseknutí
-    
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
     steps:
       - name: Stáhnout kód
-        uses: actions/checkout@v4  # v4 místo v3
+        uses: actions/checkout@v4
 
       - name: Nastavit Python
-        uses: actions/setup-python@v5  # v5 místo v4
+        uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
       - name: Instalovat knihovny
         run: |
           pip install -r requirements.txt
-          playwright install chromium  # ← ODSTRANĚNO: --with-deps
+          playwright install chromium
 
       - name: Spustit skript
         env:
           GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+          USE_CONTROL_SHEET: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
         run: python -u zactvo.py

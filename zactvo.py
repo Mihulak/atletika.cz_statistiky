@@ -246,10 +246,12 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
                 if not df_26.empty:
                     df_26["Zdroj_Kategorie"] = cat
                     raw_data.append(df_26)
-        else:
-            # Běhy: beze změny
-            page.click("input[type='submit']")
-            page.wait_for_timeout(1000)
+       else:
+            # Běhy: u prvního ročníku (idx == 0, tedy "12") už filtr proběhl změnou boxů,
+            # proto FILTRUJ mačkáme až od dalšího ročníku ("13", "14", "15")
+            if idx > 0:
+                page.click("input[type='submit']")
+                page.wait_for_timeout(1000)
 
             df_26 = download_all_available_pages(page, 2026)
             if not df_26.empty:

@@ -13,7 +13,7 @@ from oauth2client.service_account import ServiceAccountCredentials
 NAZEV_TABULKY = "IMPORT - Atletika.cz"
 ROCNIKY_HLEDANI = ["12", "13", "14", "15"]
 
-# Seznam disciplín
+# Seznam disciplín (v novém pořadí: dálka, běhy, výška)
 DISCIPLINY = {
     "DÁLKA": "Dálka",
     "60m": "60 m",
@@ -126,13 +126,17 @@ def download_all_available_pages(page, rok):
 def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
     print(f"\n🔹 ZPRACOVÁVÁM: {disc_prefix} (hledám '{disc_search_text}')...")
 
-    # 1. NASTAVENÍ FILTRU
+    # 1. ROČNÍK ATLETA jako první (bez čekání, sám nespouští filtr)
+    page.fill("input#year", ROCNIKY_HLEDANI[0])
+
+    # 2. HALOVÁ
     try:
         page.select_option("select#type", label="Halová")
     except:
         pass
     page.wait_for_timeout(1000)
-    
+
+    # 3. DISCIPLÍNA
     page.wait_for_selector("select#discipline", state="attached", timeout=45000)
     page.wait_for_function("document.querySelector('select#discipline').options.length > 50", timeout=15000)
     print(f"   🔍 Načteno options: {len(page.locator('select#discipline option').all())}")
@@ -149,12 +153,12 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
     if found_val:
         page.select_option("select#discipline", value=found_val)
     else:
-        # Fallback - zkusíme přepnout sezónu tam a zpět, někdy to pomůže načíst seznam
-        print(f"   ⚠️ '{disc_search_text}' nenalezena napoprvé. Zkouším refresh sezóny...")
-        page.select_option("select#season", label="2026")
+        # Bez přepínání sezóny tam/zpět – jen krátké dočkání a opakování hledání
+        print(f"   ⚠️ '{disc_search_text}' nenalezena napoprvé. Zkouším znovu bez přepínání sezóny...")
         page.wait_for_timeout(1000)
-#        page.select_option("select#season", label="2027")
-#        page.wait_for_timeout(1000)
+#        # Pro rok 2027 případně odkomentovat:
+#        # page.select_option("select#season", label="2027")
+#        # page.wait_for_timeout(1000)
 
         for opt in page.locator("select#discipline option").all():
             txt = opt.text_content().strip()
@@ -168,7 +172,7 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
         print(f"❌ Chyba: Disciplína '{disc_search_text}' nenalezena. Přeskakuji.")
         return
 
-    # 🔥 PODMÍNĚNÉ ŘAZENÍ DLE VÝKONU 🔥
+    # 4. ŘAZENÍ
     # Na webu je to <select id="sort" name="sort">, Ano=1, Ne=0
     try:
         if disc_prefix in SKOKY:
@@ -224,8 +228,6 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
 #                raw_data.append(df_27)
 
         # ========== SEZÓNA 2026 ==========
-        page.select_option("select#season", label="2026")
-        page.wait_for_timeout(1500)
         page.fill("input#year", rocnik)
 
         if disc_prefix in SKOKY:

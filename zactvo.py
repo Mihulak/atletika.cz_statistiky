@@ -302,23 +302,22 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
                 if not df_26.empty:
                     df_26["Zdroj_Kategorie"] = cat
                     raw_data.append(df_26)
-        else:
+       else:
+            cat_txt = page.locator("select#category option:checked").text_content()
+            log(f"   🏷️ Kategorie v select#category u běhu: '{cat_txt}'")
             if idx > 0:
                 log(f"   🖱️ Klikám FILTRUJ pro ročník {rocnik}...")
                 before_submit = get_page_signature(page)
                 page.click("input[type='submit']")
                 wait_for_page_ready(page, timeout=8000, settle_ms=100, prev_sig=before_submit)
 
-            # U běhů ještě krátce dočkáme na případné vykreslení tabulky Výkon/Datum
-            try:
-                page.wait_for_selector("table", timeout=3000)
-            except Exception:
-                pass
-
             df_26 = download_all_available_pages(page, 2026, ctx=f"{disc_prefix}/{rocnik}")
-            if not df_26.empty:
+            if df_26.empty:
+                body_snip = re.sub(r"\s+", " ", page.locator("body").inner_text())[:220]
+                log(f"   🔎 Diagnostika {disc_prefix}/{rocnik}: {body_snip}")
+            else:
                 raw_data.append(df_26)
-
+                
     # --- 3. ZPRACOVÁNÍ A FILTRACE ---
     if not raw_data:
         log(f"   ⚠️ Žádná data pro {disc_prefix}.")

@@ -15,11 +15,11 @@ ROCNIKY_HLEDANI = ["12", "13", "14", "15"]
 
 # Seznam disciplín
 DISCIPLINY = {
+    "DÁLKA": "Dálka",
     "60m": "60 m",
     "150m": "150 m",
     "300m": "300 m",
     "800m": "800 m",
-    "DÁLKA": "Dálka",
     "VÝŠKA": "Výška"
 }
 

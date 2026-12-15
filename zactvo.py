@@ -302,7 +302,7 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
                 if not df_26.empty:
                     df_26["Zdroj_Kategorie"] = cat
                     raw_data.append(df_26)
-       else:
+        else:
             cat_txt = page.locator("select#category option:checked").text_content()
             log(f"   🏷️ Kategorie v select#category u běhu: '{cat_txt}'")
             if idx > 0:

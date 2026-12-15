@@ -26,7 +26,7 @@ DISCIPLINY = {
 # Definice, co jsou skoky (pro přepínání řazení)
 SKOKY = ["DÁLKA", "VÝŠKA"]
 
-# Kategorie pro proklikávání (jen skoky)
+# Kategorie pro proklikávání
 KATEGORIE_CHLAPCI = [
     "Muži",
     "Muži 20-22 let",
@@ -277,54 +277,30 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
 
     raw_data = []
 
-    # --- 2. CYKLUS PŘES ROČNÍKY ---
+    # --- 2. CYKLUS PŘES ROČNÍKY A VŠECHNY KATEGORIE ---
+    all_cats = KATEGORIE_CHLAPCI + KATEGORIE_DIVKY
+
     for idx, rocnik in enumerate(ROCNIKY_HLEDANI):
         page.fill("input#year", rocnik)
         log(f"   📅 Ročník atleta: {rocnik} (idx={idx})")
 
-        if disc_prefix in SKOKY:
-            all_cats = KATEGORIE_CHLAPCI + KATEGORIE_DIVKY
-            for c_idx, cat in enumerate(all_cats, start=1):
-                log(f"   🏷️ [{rocnik} | {c_idx}/{len(all_cats)}] Kategorie: {cat}")
-                before_cat = get_page_signature(page)
-                try:
-                    page.select_option("select#category", label=cat)
-                    wait_for_page_ready(page, timeout=8000, settle_ms=100, prev_sig=before_cat)
-                except Exception as e:
-                    log(f"   ⚠️ Kategorie '{cat}' se nepodařila nastavit (2026/{rocnik}): {e}")
-                    continue
+        for c_idx, cat in enumerate(all_cats, start=1):
+            log(f"   🏷️ [{rocnik} | {c_idx}/{len(all_cats)}] Kategorie: {cat}")
+            before_cat = get_page_signature(page)
+            try:
+                page.select_option("select#category", label=cat)
+                wait_for_page_ready(page, timeout=8000, settle_ms=100, prev_sig=before_cat)
+            except Exception as e:
+                log(f"   ⚠️ Kategorie '{cat}' se nepodařila nastavit (2026/{rocnik}): {e}")
+                continue
 
-                before_submit = get_page_signature(page)
-                page.click("input[type='submit']")
-                wait_for_page_ready(page, timeout=8000, settle_ms=100, prev_sig=before_submit)
+            before_submit = get_page_signature(page)
+            page.click("input[type='submit']")
+            wait_for_page_ready(page, timeout=8000, settle_ms=100, prev_sig=before_submit)
 
-                df_26 = download_all_available_pages(page, 2026, ctx=f"{disc_prefix}/{rocnik}/{cat}")
-                if not df_26.empty:
-                    df_26["Zdroj_Kategorie"] = cat
-                    raw_data.append(df_26)
-        else:
-            if idx == 0:
-                before_cat = get_page_signature(page)
-                try:
-                    page.select_option("select#category", label=re.compile(r"^vše$", re.IGNORECASE))
-                    wait_for_page_ready(page, timeout=8000, settle_ms=100, prev_sig=before_cat)
-                except Exception as e:
-                    log(f"   ⚠️ Nepodařilo se nastavit kategorii 'VŠE': {e}")
-
-            cat_txt = page.locator("select#category option:checked").text_content()
-            log(f"   🏷️ Kategorie v select#category u běhu: '{cat_txt}'")
-
-            if idx > 0:
-                log(f"   🖱️ Klikám FILTRUJ pro ročník {rocnik}...")
-                before_submit = get_page_signature(page)
-                page.click("input[type='submit']")
-                wait_for_page_ready(page, timeout=8000, settle_ms=100, prev_sig=before_submit)
-
-            df_26 = download_all_available_pages(page, 2026, ctx=f"{disc_prefix}/{rocnik}")
-            if df_26.empty:
-                body_snip = re.sub(r"\s+", " ", page.locator("body").inner_text())[:220]
-                log(f"   🔎 Diagnostika {disc_prefix}/{rocnik}: {body_snip}")
-            else:
+            df_26 = download_all_available_pages(page, 2026, ctx=f"{disc_prefix}/{rocnik}/{cat}")
+            if not df_26.empty:
+                df_26["Zdroj_Kategorie"] = cat
                 raw_data.append(df_26)
 
     # --- 3. ZPRACOVÁNÍ A FILTRACE ---

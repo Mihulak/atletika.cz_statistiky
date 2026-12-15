@@ -122,7 +122,7 @@ def load_control_settings(spreadsheet):
             k_norm = str(k).strip().lower()
             if k_norm in {"žáci", "zaci", "chlapci", "muži", "muzi"}:
                 zaci_val = parse_bool(v)
-            elif k_norm in {"žákyně", "zakyně", "zakyně", "zakyn", "dívky", "divky", "ženy", "zeny"}:
+            elif k_norm in {"žákyně", "zakyně", "zakyn", "dívky", "divky", "ženy", "zeny"}:
                 zakyn_val = parse_bool(v)
 
         settings[prefix] = {"ŽÁCI": zaci_val, "ŽÁKYNĚ": zakyn_val}
@@ -290,18 +290,22 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text, enabled
 
     log(f"🔹 ZPRACOVÁVÁM: {disc_prefix} (hledám '{disc_search_text}', pohlaví: {', '.join(active_genders)})...")
 
-    # 1. ROČNÍK ATLETA jako první (bez čekání, sám nespouští filtr)
+    # 1. ROČNÍK ATLETA jako první (přepíše jakoukoli předchozí hodnotu)
     page.fill("input#year", ROCNIKY_HLEDANI[0])
     log(f"   ✍️ Vyplněn úvodní ročník atleta: {ROCNIKY_HLEDANI[0]}")
 
-    # 2. HALOVÁ (mění combo box -> načítá novou stránku)
-    before_sig = get_page_signature(page)
+    # 2. HALOVÁ (přepne jen pokud ještě není vybrána)
     try:
-        page.select_option("select#type", label="Halová")
-        log("   🏟️ Nastaven typ: Halová")
+        cur_type = (page.locator("select#type option:checked").text_content() or "").strip()
+        if cur_type.lower() != "halová":
+            before_sig = get_page_signature(page)
+            page.select_option("select#type", label="Halová")
+            wait_for_page_ready(page, timeout=8000, settle_ms=100, prev_sig=before_sig)
+            log("   🏟️ Nastaven typ: Halová")
+        else:
+            log("   🏟️ Typ 'Halová' už je nastaven")
     except Exception as e:
         log(f"   ⚠️ Chyba při nastavení Halová: {e}")
-    wait_for_page_ready(page, timeout=8000, settle_ms=100, prev_sig=before_sig)
 
     # 3. DISCIPLÍNA
     log("   ⏳ Čekám na select#discipline...")
@@ -312,57 +316,53 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text, enabled
 
     found_val = None
     for opt in page.locator("select#discipline option").all():
-        txt = opt.text_content().strip()
+        txt = (opt.text_content() or "").strip()
         if disc_search_text.lower() in txt.lower() and "př" not in txt.lower() and "chůze" not in txt.lower():
             found_val = opt.get_attribute("value")
             break
 
-    if found_val:
-        before_sig = get_page_signature(page)
-        page.select_option("select#discipline", value=found_val)
-        wait_for_page_ready(page, timeout=8000, settle_ms=100, prev_sig=before_sig)
-        log(f"   🎯 Vybrána disciplína '{disc_search_text}' (value={found_val})")
-    else:
-        log(f"   ⚠️ '{disc_search_text}' nenalezena napoprvé. Zkouším znovu bez přepínání sezóny...")
+    if not found_val:
+        log(f"   ⚠️ '{disc_search_text}' nenalezena napoprvé. Zkouším znovu...")
         wait_for_page_ready(page, timeout=6000, settle_ms=100)
-
         for opt in page.locator("select#discipline option").all():
-            txt = opt.text_content().strip()
+            txt = (opt.text_content() or "").strip()
             if disc_search_text.lower() in txt.lower() and "př" not in txt.lower() and "chůze" not in txt.lower():
                 found_val = opt.get_attribute("value")
                 break
-        if found_val:
-            before_sig = get_page_signature(page)
-            page.select_option("select#discipline", value=found_val)
-            wait_for_page_ready(page, timeout=8000, settle_ms=100, prev_sig=before_sig)
-            log(f"   🎯 Vybrána disciplína při 2. pokusu (value={found_val})")
 
     if not found_val:
         log(f"❌ Chyba: Disciplína '{disc_search_text}' nenalezena. Přeskakuji.")
         return
 
-    # 4. ŘAZENÍ (mění combo box -> načítá novou stránku)
-    try:
+    cur_disc_val = page.locator("select#discipline").input_value()
+    if cur_disc_val != found_val:
         before_sig = get_page_signature(page)
-        if disc_prefix in SKOKY:
-            page.select_option("select#sort", value="0")  # Ne
+        page.select_option("select#discipline", value=found_val)
+        wait_for_page_ready(page, timeout=8000, settle_ms=100, prev_sig=before_sig)
+        log(f"   🎯 Vybrána disciplína '{disc_search_text}' (value={found_val})")
+    else:
+        log(f"   🎯 Disciplína '{disc_search_text}' (value={found_val}) už je vybrána")
+
+    # 4. ŘAZENÍ
+    try:
+        target_sort = "0" if disc_prefix in SKOKY else "1"
+        cur_sort = page.locator("select#sort").input_value()
+        if cur_sort != target_sort:
+            before_sig = get_page_signature(page)
+            page.select_option("select#sort", value=target_sort)
             wait_for_page_ready(page, timeout=8000, settle_ms=100, prev_sig=before_sig)
-            log("   👉 Nastaveno řazení: Ne")
+            log(f"   👉 Nastaveno řazení: {'Ne' if target_sort == '0' else 'Ano'}")
         else:
-            page.select_option("select#sort", value="1")  # Ano
-            wait_for_page_ready(page, timeout=8000, settle_ms=100, prev_sig=before_sig)
-            log("   👉 Nastaveno řazení: Ano")
+            log(f"   👉 Řazení {'Ne' if target_sort == '0' else 'Ano'} už je nastaveno")
 
         v = page.locator("select#sort").input_value()
         v_txt = "Ano" if v == "1" else ("Ne" if v == "0" else v)
         log(f"   🔎 Kontrola řazení (select#sort): value={v} ({v_txt})")
-
     except Exception as e:
         log(f"   ⚠️ Chyba při nastavování řazení (select#sort): {e}")
 
     raw_data = []
 
-    # Vyber jen kategorie odpovídající zaškrtnutým pohlavím
     cats_to_check = []
     if enabled_genders.get("ŽÁCI"):
         cats_to_check.extend(KATEGORIE_CHLAPCI)
@@ -376,10 +376,12 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text, enabled
 
         for c_idx, cat in enumerate(cats_to_check, start=1):
             log(f"   🏷️ [{rocnik} | {c_idx}/{len(cats_to_check)}] Kategorie: {cat}")
-            before_cat = get_page_signature(page)
             try:
-                page.select_option("select#category", label=cat)
-                wait_for_page_ready(page, timeout=8000, settle_ms=100, prev_sig=before_cat)
+                cur_cat = (page.locator("select#category option:checked").text_content() or "").strip()
+                if cur_cat != cat:
+                    before_cat = get_page_signature(page)
+                    page.select_option("select#category", label=cat)
+                    wait_for_page_ready(page, timeout=8000, settle_ms=100, prev_sig=before_cat)
             except Exception as e:
                 log(f"   ⚠️ Kategorie '{cat}' se nepodařila nastavit (2026/{rocnik}): {e}")
                 continue

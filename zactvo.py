@@ -208,13 +208,13 @@ def wait_for_page_ready(page, timeout=8000, settle_ms=100, prev_sig=None):
 def parse_czech_date(date_str):
     try:
         return datetime.strptime(str(date_str).strip(), "%d.%m.%Y")
-    except:
+    except Exception:
         return None
 
 def clean_time(t):
     try:
         return float(str(t).replace('=', '').replace(',', '.').strip())
-    except:
+    except Exception:
         return 0.0
 
 def determine_gender(row):
@@ -409,14 +409,14 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text, enabled
     full_df = pd.concat(raw_data, ignore_index=True)
     full_df["Datum_Obj"] = full_df["Datum"].apply(parse_czech_date)
 
-    # Filtr: Prosinec 2026 + Celý rok 2027
+    # Filtr: Prosinec 2026 (+ rok 2027 zatím zakomentovaný)
     def is_mcr_valid(d):
         if d is None:
             return False
         if d.year == 2026 and d.month == 12:
             return True
-        if d.year == 2027:
-            return True
+        # if d.year == 2027:
+        #     return True
         return False
 
     original_count = len(full_df)
@@ -444,14 +444,15 @@ def process_discipline(page, spreadsheet, disc_prefix, disc_search_text, enabled
     for gender_label in active_genders:
         sheet_name = f"{disc_prefix}_{gender_label}"
         data = full_df[full_df["Cilovy_List"] == gender_label].copy()
-        del data["Cilovy_List"]
+        if "Cilovy_List" in data.columns:
+            del data["Cilovy_List"]
         data = data.fillna("")
 
         if not data.empty:
             try:
                 try:
                     ws = spreadsheet.worksheet(sheet_name)
-                except:
+                except Exception:
                     ws = spreadsheet.add_worksheet(title=sheet_name, rows=2000, cols=20)
 
                 ws.clear()
@@ -482,7 +483,7 @@ def run():
 
     try:
         spreadsheet = client.open(NAZEV_TABULKY)
-    except:
+    except Exception:
         log(f"❌ Tabulka '{NAZEV_TABULKY}' neexistuje!")
         return
 

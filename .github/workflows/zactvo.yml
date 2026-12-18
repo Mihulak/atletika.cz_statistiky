@@ -1,49 +1,137 @@
 name: 1. Import Zactvo
 on:
   schedule:
-    - cron: '0 5 * * *'    # DÁLKA
-    - cron: '30 5 * * *'   # 60m
-    - cron: '0 6 * * *'    # 150m
-    - cron: '30 6 * * *'   # 300m
-    - cron: '0 7 * * *'    # 800m
-    - cron: '30 7 * * *'   # VÝŠKA
+    - cron: '0 0 * * *'    # Start v 01:00 SEČ (00:00 UTC)
   workflow_dispatch:
 
 jobs:
-  scrape-and-update:
+  import-dalka:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-
     steps:
       - name: Stáhnout kód
         uses: actions/checkout@v4
-
       - name: Nastavit Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-
       - name: Instalovat knihovny
         run: |
           pip install -r requirements.txt
           playwright install chromium
-
-      - name: Určit disciplínu pro plánovaný běh
-        id: disc
-        run: |
-          case "${{ github.event.schedule }}" in
-            "0 5 * * *")  echo "name=DÁLKA" >> "$GITHUB_OUTPUT" ;;
-            "30 5 * * *") echo "name=60m" >> "$GITHUB_OUTPUT" ;;
-            "0 6 * * *")  echo "name=150m" >> "$GITHUB_OUTPUT" ;;
-            "30 6 * * *") echo "name=300m" >> "$GITHUB_OUTPUT" ;;
-            "0 7 * * *")  echo "name=800m" >> "$GITHUB_OUTPUT" ;;
-            "30 7 * * *") echo "name=VÝŠKA" >> "$GITHUB_OUTPUT" ;;
-            *)            echo "name=" >> "$GITHUB_OUTPUT" ;;
-          esac
-
-      - name: Spustit skript
+      - name: Spustit DÁLKA
         env:
           GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
           USE_CONTROL_SHEET: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
-          ONLY_DISCIPLINE: ${{ steps.disc.outputs.name }}
+          ONLY_DISCIPLINE: DÁLKA
+        run: python -u zactvo.py
+
+  import-60m:
+    needs: import-dalka
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Stáhnout kód
+        uses: actions/checkout@v4
+      - name: Nastavit Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Instalovat knihovny
+        run: |
+          pip install -r requirements.txt
+          playwright install chromium
+      - name: Spustit 60m
+        env:
+          GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+          USE_CONTROL_SHEET: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
+          ONLY_DISCIPLINE: 60m
+        run: python -u zactvo.py
+
+  import-150m:
+    needs: import-60m
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Stáhnout kód
+        uses: actions/checkout@v4
+      - name: Nastavit Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Instalovat knihovny
+        run: |
+          pip install -r requirements.txt
+          playwright install chromium
+      - name: Spustit 150m
+        env:
+          GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+          USE_CONTROL_SHEET: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
+          ONLY_DISCIPLINE: 150m
+        run: python -u zactvo.py
+
+  import-300m:
+    needs: import-150m
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Stáhnout kód
+        uses: actions/checkout@v4
+      - name: Nastavit Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Instalovat knihovny
+        run: |
+          pip install -r requirements.txt
+          playwright install chromium
+      - name: Spustit 300m
+        env:
+          GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+          USE_CONTROL_SHEET: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
+          ONLY_DISCIPLINE: 300m
+        run: python -u zactvo.py
+
+  import-800m:
+    needs: import-300m
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Stáhnout kód
+        uses: actions/checkout@v4
+      - name: Nastavit Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Instalovat knihovny
+        run: |
+          pip install -r requirements.txt
+          playwright install chromium
+      - name: Spustit 800m
+        env:
+          GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+          USE_CONTROL_SHEET: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
+          ONLY_DISCIPLINE: 800m
+        run: python -u zactvo.py
+
+  import-vyska:
+    needs: import-800m
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Stáhnout kód
+        uses: actions/checkout@v4
+      - name: Nastavit Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Instalovat knihovny
+        run: |
+          pip install -r requirements.txt
+          playwright install chromium
+      - name: Spustit VÝŠKA
+        env:
+          GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+          USE_CONTROL_SHEET: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
+          ONLY_DISCIPLINE: VÝŠKA
         run: python -u zactvo.py

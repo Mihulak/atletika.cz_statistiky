@@ -491,6 +491,15 @@ def run():
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         page = browser.new_page()
+
+        def route_handler(route):
+            if route.request.resource_type in {"image", "media", "font"}:
+                route.abort()
+            else:
+                route.continue_()
+
+        page.route("**/*", route_handler)
+
         log("🌐 Otevírám stránku...")
         page.goto("https://online.atletika.cz/kalendar/rozsirene-hledani/")
         wait_for_page_ready(page, timeout=10000, settle_ms=150)

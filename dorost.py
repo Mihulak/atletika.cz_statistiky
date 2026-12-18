@@ -11,15 +11,10 @@ from oauth2client.service_account import ServiceAccountCredentials
 
 # --- KONFIGURACE PRO DOROST ---
 NAZEV_TABULKY = "IMPORT - Atletika.cz"
-ROCNIKY_HLEDANI = ["08", "09"]  # Dorost pro rok 2026 jsou ročníky 2009 a 2010? NEBO 09/10?
-# POZOR: V zadání jsi měl "09", "10".
-# Pro sezónu 2026 (hala):
-# Dorostenci/ky = narození 2009 a 2010.
-# (V roce 2026 jim bude 16 a 17 let).
-# Pokud chceš i starší (např. 08 už jsou junioři?), nechám 09 a 10.
-ROCNIKY_HLEDANI = ["09", "10"]
+NAZEV_LISTU_OVLADANI = "OVLÁDÁNÍ"
+ROCNIKY_HLEDANI = ["10", "11"]
 
-# Seznam disciplín (včetně Trojskoku pro Dorost)
+# Seznam disciplín (včetně Trojskoku pro Dorost, bez Tyče)
 DISCIPLINY = {
     "60m": "60 m",
     "200m": "200 m",
@@ -27,14 +22,13 @@ DISCIPLINY = {
     "800m": "800 m",
     "DÁLKA": "Dálka",
     "VÝŠKA": "Výška",
-    "TROJSKOK": "Trojskok",
-    "TYČ": "Tyč"
+    "TROJSKOK": "Trojskok"
 }
 
 # Definice skoků (proklikáváme kategorie, řazení NE)
-SKOKY = ["DÁLKA", "VÝŠKA", "TROJSKOK", "TYČ"]
+SKOKY = ["DÁLKA", "VÝŠKA", "TROJSKOK"]
 
-# Kategorie pro proklikávání (jen skoky) - stejný seznam, web to má fixní
+# Kategorie pro proklikávání (skoky)
 KATEGORIE_CHLAPCI = [
     "Muži", "Muži 20-22 let", "Junioři", "Dorostenci", "Žáci", "Ml. žáci", "Veteráni"
 ]
@@ -42,282 +36,437 @@ KATEGORIE_DIVKY = [
     "Ženy", "Ženy 20-22 let", "Juniorky", "Dorostenky", "Žákyně", "Ml. žákyně", "Veteránky"
 ]
 
+def log(msg):
+    print(f"[{datetime.now().strftime('%H:%M:%S')}] {msg}", flush=True)
+
+def parse_bool(val):
+    if isinstance(val, bool):
+        return val
+    if val is None:
+        return False
+    s = str(val).strip().lower()
+    return s in {"true", "1", "ano", "yes", "x", "✓", "✔"}
+
+def load_control_settings(spreadsheet):
+    """
+    Načte z listu OVLÁDÁNÍ nastavení pro DOROSTENCI / DOROSTENKY.
+    Při USE_CONTROL_SHEET=false ignoruje list OVLÁDÁNÍ a zapne vše.
+    """
+    default_settings = {
+        prefix: {"DOROSTENCI": True, "DOROSTENKY": True}
+        for prefix in DISCIPLINY
+    }
+
+    use_control = os.environ.get("USE_CONTROL_SHEET", "true").strip().lower() in {"1", "true", "yes", "ano"}
+    if not use_control:
+        log("🤖 Automatický běh (USE_CONTROL_SHEET=false): ignoruje se karta OVLÁDÁNÍ, stahuje se vše.")
+        return default_settings
+
+    try:
+        ws = spreadsheet.worksheet(NAZEV_LISTU_OVLADANI)
+        rows = ws.get_all_records()
+    except Exception as e:
+        log(f"⚠️ Nepodařilo se načíst '{NAZEV_LISTU_OVLADANI}' ({e}). Použiji výchozí nastavení.")
+        return default_settings
+
+    if not rows:
+        log(f"⚠️ List '{NAZEV_LISTU_OVLADANI}' je prázdný. Použiji výchozí nastavení.")
+        return default_settings
+
+    settings = {
+        prefix: {"DOROSTENCI": False, "DOROSTENKY": False}
+        for prefix in DISCIPLINY
+    }
+
+    alias_map = {}
+    for prefix, search_text in DISCIPLINY.items():
+        alias_map[prefix.strip().lower()] = prefix
+        alias_map[search_text.strip().lower()] = prefix
+        alias_map[search_text.replace(" ", "").strip().lower()] = prefix
+
+    for row in rows:
+        disc_raw = None
+        for key in ["Disciplína", "Disciplina", "disciplína", "disciplina", "Název", "název"]:
+            if key in row and str(row[key]).strip():
+                disc_raw = str(row[key]).strip()
+                break
+        if disc_raw is None and row:
+            first_key = next(iter(row))
+            disc_raw = str(row[first_key]).strip()
+
+        if not disc_raw:
+            continue
+
+        prefix = alias_map.get(disc_raw.lower())
+        if not prefix:
+            continue
+
+        dor_m = False
+        dor_f = False
+        for k, v in row.items():
+            k_norm = str(k).strip().lower()
+            if k_norm in {"dorostenci", "žáci", "zaci", "chlapci", "muži", "muzi"}:
+                dor_m = parse_bool(v)
+            elif k_norm in {"dorostenky", "žákyně", "zakyně", "zakyn", "dívky", "divky", "ženy", "zeny"}:
+                dor_f = parse_bool(v)
+
+        settings[prefix] = {"DOROSTENCI": dor_m, "DOROSTENKY": dor_f}
+
+    log(f"🎛️ Načteno nastavení z listu '{NAZEV_LISTU_OVLADANI}' (DOROST):")
+    for prefix in DISCIPLINY:
+        s = settings[prefix]
+        log(f"   • {prefix}: DOROSTENCI={'ANO' if s['DOROSTENCI'] else 'NE'}, DOROSTENKY={'ANO' if s['DOROSTENKY'] else 'NE'}")
+
+    return settings
+
+def get_page_signature(page):
+    try:
+        return page.evaluate(
+            """() => {
+                const tables = Array.from(document.querySelectorAll('table'));
+                const target = tables.find(t => {
+                    const txt = t.innerText || '';
+                    return txt.includes('Výkon') && txt.includes('Datum');
+                });
+                const bodyLen = (document.body && document.body.innerText) ? document.body.innerText.length : 0;
+                const tblLen = target ? (target.innerText || '').length : 0;
+                const rowsCount = target ? target.querySelectorAll('tr').length : 0;
+                const firstRow = target && target.rows.length > 1 ? (target.rows[1].innerText || '').trim() : '';
+                return `${document.readyState}|${bodyLen}|${rowsCount}|${tblLen}|${firstRow}`;
+            }"""
+        )
+    except Exception:
+        return None
+
+def wait_for_page_ready(page, timeout=8000, settle_ms=100, prev_sig=None):
+    deadline = time.monotonic() + (timeout / 1000.0)
+    change_grace_deadline = time.monotonic() + min(0.6, timeout / 1000.0)
+    saw_change = prev_sig is None
+
+    if not saw_change:
+        while time.monotonic() < change_grace_deadline:
+            cur = get_page_signature(page)
+            if cur is not None and cur != prev_sig:
+                saw_change = True
+                break
+            time.sleep(0.03)
+
+    try:
+        page.wait_for_load_state("domcontentloaded", timeout=max(500, int((deadline - time.monotonic()) * 1000)))
+        page.wait_for_function("document.readyState === 'complete'", timeout=max(500, int((deadline - time.monotonic()) * 1000)))
+    except Exception:
+        pass
+
+    last_sig = None
+    stable_since = None
+
+    while time.monotonic() < deadline:
+        sig = get_page_signature(page)
+        now = time.monotonic()
+
+        if sig is not None and (saw_change or sig != prev_sig):
+            if sig == last_sig:
+                if stable_since is None:
+                    stable_since = now
+                elif (now - stable_since) * 1000 >= settle_ms:
+                    return get_page_signature(page)
+            else:
+                last_sig = sig
+                stable_since = None
+
+        time.sleep(0.04)
+
+    return get_page_signature(page)
+
 def parse_czech_date(date_str):
-    try: return datetime.strptime(str(date_str).strip(), "%d.%m.%Y")
-    except: return None
+    try:
+        return datetime.strptime(str(date_str).strip(), "%d.%m.%Y")
+    except Exception:
+        return None
 
 def clean_time(t):
-    try: return float(str(t).replace('=', '').replace(',', '.').strip())
-    except: return 0.0
+    try:
+        return float(str(t).replace("=", "").replace(",", ".").strip())
+    except Exception:
+        return 0.0
 
 def determine_category(row):
-    """
-    Rozděluje na DOROSTENCI / DOROSTENKY.
-    """
     disc_text = str(row.get("Disciplína", "")).upper().strip()
 
-    # 1. Hledání celých slov
     if "DOROSTENKY" in disc_text or "JUNIORKY" in disc_text or "ŽENY" in disc_text or "ŽKY" in disc_text:
         return "DOROSTENKY"
     if "DOROSTENCI" in disc_text or "JUNIOŘI" in disc_text or "MUŽI" in disc_text or "ŽCI" in disc_text:
         return "DOROSTENCI"
 
-    # 2. Regex pro zkratky
     female_regex = r"/(Ž|JKY|DKY|ŽKY|ŽKM|U23Z|ELED)(/|$)"
-    if re.search(female_regex, disc_text): return "DOROSTENKY"
+    if re.search(female_regex, disc_text):
+        return "DOROSTENKY"
 
     male_regex = r"/(M|J|DCI|ŽCI|ŽCM|U23M|ELEH)(/|$)"
-    if re.search(male_regex, disc_text): return "DOROSTENCI"
+    if re.search(male_regex, disc_text):
+        return "DOROSTENCI"
 
-    # Speciální případy
-    if "(Ž)" in disc_text: return "DOROSTENKY"
-    if "(M)" in disc_text: return "DOROSTENCI"
+    if "(Ž)" in disc_text:
+        return "DOROSTENKY"
+    if "(M)" in disc_text:
+        return "DOROSTENCI"
 
-    return "DOROSTENKY" # Default
+    return "DOROSTENKY"
 
-def download_all_available_pages(page, rok):
-    """
-    Stáhne VŠECHNY dostupné stránky (max 10, co web dovolí).
-    """
+def download_all_available_pages(page, rok, ctx=""):
     all_dfs = []
+    page_num = 0
 
     while True:
+        page_num += 1
         try:
             content = page.content()
-            try: tables = pd.read_html(io.StringIO(content))
-            except: break
+            tables = pd.read_html(io.StringIO(content))
 
             current_df = None
             for t in tables:
                 if "Výkon" in t.columns and "Datum" in t.columns:
-                    current_df = t; break
+                    current_df = t
+                    break
 
-            if current_df is None or current_df.empty: break
+            if current_df is None or current_df.empty:
+                break
 
             current_df["Zdroj_Rok"] = rok
             all_dfs.append(current_df)
+            log(f"   📄 {ctx} str.{page_num}: načteno {len(current_df)} řádků")
 
             next_btn = page.locator("a:text-is('›')").first
             if next_btn.is_visible():
+                before_sig = get_page_signature(page)
                 next_btn.click()
-                page.wait_for_timeout(500)
-            else: break
-        except: break
+                wait_for_page_ready(page, timeout=7000, settle_ms=100, prev_sig=before_sig)
+            else:
+                break
+        except Exception as e:
+            log(f"   ❌ {ctx} str.{page_num}: výjimka: {e}")
+            break
 
-    if all_dfs: return pd.concat(all_dfs, ignore_index=True)
+    if all_dfs:
+        return pd.concat(all_dfs, ignore_index=True)
     return pd.DataFrame()
 
-def process_discipline(page, spreadsheet, disc_prefix, disc_search_text):
-    print(f"\n🔹 ZPRACOVÁVÁM: {disc_prefix} (hledám '{disc_search_text}')...", flush=True)
-
-    # 1. NASTAVENÍ FILTRU
-    try: page.select_option("select#type", label="Halová")
-    except: pass
-    page.wait_for_timeout(1000)
-
-    page.wait_for_selector("select#discipline", state="attached", timeout=15000)
-    page.wait_for_function("document.querySelector('select#discipline').options.length > 50", timeout=15000)
-    print(f"   🔍 Načteno options: {len(page.locator('select#discipline option').all())}")
-
-    found_val = None
-
-    # Hledání disciplíny
-    for opt in page.locator("select#discipline option").all():
-        txt = opt.text_content().strip()
-        if disc_search_text.lower() in txt.lower() and "př" not in txt.lower() and "chůze" not in txt.lower():
-             found_val = opt.get_attribute("value"); break
-
-    if found_val:
-        page.select_option("select#discipline", value=found_val)
-    else:
-        # Fallback - refresh sezóny
-        print(f"   ⚠️ '{disc_search_text}' nenalezena napoprvé. Zkouším refresh sezóny...", flush=True)
-        page.select_option("select#season", label="2025")
-        page.wait_for_timeout(1000)
-        page.select_option("select#season", label="2026")
-        page.wait_for_timeout(1000)
-
-        for opt in page.locator("select#discipline option").all():
-            txt = opt.text_content().strip()
-            if disc_search_text.lower() in txt.lower() and "př" not in txt.lower() and "chůze" not in txt.lower():
-                found_val = opt.get_attribute("value"); break
-        if found_val: page.select_option("select#discipline", value=found_val)
-
-    if not found_val:
-        print(f"❌ Chyba: Disciplína '{disc_search_text}' nenalezena. Přeskakuji.", flush=True)
+def process_discipline(page, spreadsheet, disc_prefix, disc_search_text, enabled_genders):
+    active_genders = [g for g, enabled in enabled_genders.items() if enabled]
+    if not active_genders:
+        log(f"⏭️ Přeskakuji {disc_prefix} (v '{NAZEV_LISTU_OVLADANI}' není zaškrtnutý dorost).")
         return
 
-    # 🔥 PODMÍNĚNÉ ŘAZENÍ DLE VÝKONU (select#sort) 🔥
+    log(f"🔹 ZPRACOVÁVÁM: {disc_prefix} (hledám '{disc_search_text}', skupiny: {', '.join(active_genders)})...")
+
+    page.fill("input#year", ROCNIKY_HLEDANI[0])
+
     try:
-        if disc_prefix in SKOKY:
-            page.select_option("select#sort", value="0")  # Ne
-            print("   👉 Nastaveno řazení: Ne", flush=True)
-        else:
-            page.select_option("select#sort", value="1")  # Ano
-            print("   👉 Nastaveno řazení: Ano", flush=True)
-
-        # LOG (bezpečné ověření)
-        v = page.locator("select#sort").input_value()
-        v_txt = "Ano" if v == "1" else ("Ne" if v == "0" else v)
-        print(f"   🔎 Kontrola řazení (select#sort): value={v} ({v_txt})", flush=True)
-
+        cur_type = (page.locator("select#type option:checked").text_content() or "").strip()
+        if cur_type.lower() != "halová":
+            before_sig = get_page_signature(page)
+            page.select_option("select#type", label="Halová")
+            wait_for_page_ready(page, timeout=8000, settle_ms=100, prev_sig=before_sig)
     except Exception as e:
-        print(f"   ⚠️ Chyba při nastavování řazení: {e}", flush=True)
+        log(f"   ⚠️ Chyba při nastavení Halová: {e}")
 
-    page.wait_for_timeout(500)
+    page.wait_for_selector("select#discipline", state="attached", timeout=45000)
+    page.wait_for_function("document.querySelector('select#discipline').options.length > 50", timeout=15000)
+
+    found_val = None
+    for opt in page.locator("select#discipline option").all():
+        txt = (opt.text_content() or "").strip()
+        if disc_search_text.lower() in txt.lower() and "př" not in txt.lower() and "chůze" not in txt.lower():
+            found_val = opt.get_attribute("value")
+            break
+
+    if not found_val:
+        log(f"❌ Chyba: Disciplína '{disc_search_text}' nenalezena. Přeskakuji.")
+        return
+
+    if page.locator("select#discipline").input_value() != found_val:
+        before_sig = get_page_signature(page)
+        page.select_option("select#discipline", value=found_val)
+        wait_for_page_ready(page, timeout=8000, settle_ms=100, prev_sig=before_sig)
+
+    try:
+        target_sort = "0" if disc_prefix in SKOKY else "1"
+        if page.locator("select#sort").input_value() != target_sort:
+            before_sig = get_page_signature(page)
+            page.select_option("select#sort", value=target_sort)
+            wait_for_page_ready(page, timeout=8000, settle_ms=100, prev_sig=before_sig)
+    except Exception as e:
+        log(f"   ⚠️ Chyba při nastavování řazení: {e}")
 
     raw_data = []
+    cats_to_check = []
+    if enabled_genders.get("DOROSTENCI"):
+        cats_to_check.extend(KATEGORIE_CHLAPCI)
+    if enabled_genders.get("DOROSTENKY"):
+        cats_to_check.extend(KATEGORIE_DIVKY)
 
-    # --- 2. CYKLUS PŘES ROČNÍKY ---
     for rocnik in ROCNIKY_HLEDANI:
+        for season_label, rok_num in [("2026", 2026), ("2025", 2025)]:
+            try:
+                if page.locator("select#season").count() > 0:
+                    cur_season = (page.locator("select#season option:checked").text_content() or "").strip()
+                    if cur_season != season_label:
+                        before_s = get_page_signature(page)
+                        page.select_option("select#season", label=season_label)
+                        wait_for_page_ready(page, timeout=8000, settle_ms=100, prev_sig=before_s)
+            except Exception:
+                pass
 
-        # ========== SEZÓNA 2026 ==========
-        page.select_option("select#season", label="2026")
-        page.wait_for_timeout(500)
-        page.fill("input#year", rocnik)
+            page.fill("input#year", rocnik)
 
-        if disc_prefix in SKOKY:
-            # Skoky: proklik kategorií
-            for cat in (KATEGORIE_CHLAPCI + KATEGORIE_DIVKY):
-                try: page.select_option("select#category", label=cat)
-                except: continue
+            if disc_prefix in SKOKY:
+                for cat in cats_to_check:
+                    try:
+                        cur_cat = (page.locator("select#category option:checked").text_content() or "").strip()
+                        if cur_cat != cat:
+                            before_c = get_page_signature(page)
+                            page.select_option("select#category", label=cat)
+                            wait_for_page_ready(page, timeout=8000, settle_ms=100, prev_sig=before_c)
+                    except Exception:
+                        continue
 
+                    before_submit = get_page_signature(page)
+                    page.click("input[type='submit']")
+                    wait_for_page_ready(page, timeout=8000, settle_ms=100, prev_sig=before_submit)
+
+                    df = download_all_available_pages(page, rok_num, ctx=f"{disc_prefix}/{season_label}/{rocnik}/{cat}")
+                    if not df.empty:
+                        df["Zdroj_Kategorie"] = cat
+                        raw_data.append(df)
+            else:
+                before_submit = get_page_signature(page)
                 page.click("input[type='submit']")
-                page.wait_for_timeout(1000)
+                wait_for_page_ready(page, timeout=8000, settle_ms=100, prev_sig=before_submit)
 
-                df_26 = download_all_available_pages(page, 2026)
-                if not df_26.empty:
-                    df_26["Zdroj_Kategorie"] = cat
-                    raw_data.append(df_26)
-        else:
-            # Běhy: jen submit
-            page.click("input[type='submit']")
-            page.wait_for_timeout(1000)
+                df = download_all_available_pages(page, rok_num, ctx=f"{disc_prefix}/{season_label}/{rocnik}")
+                if not df.empty:
+                    raw_data.append(df)
 
-            df_26 = download_all_available_pages(page, 2026)
-            if not df_26.empty: raw_data.append(df_26)
-
-        # ========== SEZÓNA 2025 ==========
-        page.select_option("select#season", label="2025")
-        page.wait_for_timeout(1500)
-        page.fill("input#year", rocnik)
-
-        if disc_prefix in SKOKY:
-            # Skoky: proklik kategorií
-            for cat in (KATEGORIE_CHLAPCI + KATEGORIE_DIVKY):
-                try: page.select_option("select#category", label=cat)
-                except: continue
-
-                page.click("input[type='submit']")
-                page.wait_for_timeout(1000)
-
-                df_25 = download_all_available_pages(page, 2025)
-                if not df_25.empty:
-                    df_25["Zdroj_Kategorie"] = cat
-                    raw_data.append(df_25)
-        else:
-            # Běhy: jen submit
-            page.click("input[type='submit']")
-            page.wait_for_timeout(1000)
-
-            df_25 = download_all_available_pages(page, 2025)
-            if not df_25.empty: raw_data.append(df_25)
-
-    # --- 3. ZPRACOVÁNÍ A FILTRACE ---
     if not raw_data:
-        print(f"   ⚠️ Žádná data pro {disc_prefix}.", flush=True)
+        log(f"   ⚠️ Žádná data pro {disc_prefix}.")
         return
 
     full_df = pd.concat(raw_data, ignore_index=True)
     full_df["Datum_Obj"] = full_df["Datum"].apply(parse_czech_date)
 
-    # Filtr: Prosinec 2025 + Celý rok 2026
     def is_mcr_valid(d):
-        if d is None: return False
-        if d.year == 2025 and d.month == 12: return True
-        if d.year == 2026: return True
+        if d is None:
+            return False
+        if d.year == 2026 and d.month == 12:
+            return True
+        if d.year == 2027:
+            return True
         return False
 
-    original_count = len(full_df)
     full_df = full_df[full_df["Datum_Obj"].apply(is_mcr_valid)].copy()
 
-    if original_count > len(full_df):
-        print(f"   ✂️ Vyfiltrováno {original_count - len(full_df)} starých výkonů.", flush=True)
-
-    # Formátování ročníku
-    rocnik_col = "Roč." if "Roč." in full_df.columns else "Ročník"
-    if rocnik_col in full_df.columns:
-         full_df[rocnik_col] = full_df[rocnik_col].astype(str).apply(
-             lambda x: x.strip().zfill(2)[-2:] if x.strip() else ""
-         )
+    rocnik_col = "Roč." if "Roč." in full_df.columns else ("Ročník" if "Ročník" in full_df.columns else None)
+    if rocnik_col:
+        full_df[rocnik_col] = full_df[rocnik_col].astype(str).apply(
+            lambda x: x.strip().zfill(2)[-2:] if x.strip() else ""
+        )
 
     full_df["Cilovy_List"] = full_df.apply(determine_category, axis=1)
 
-    # 🔥 FINÁLNÍ TŘÍDĚNÍ V PANDAS 🔥
     if "Výkon" in full_df.columns:
         full_df["Sort"] = full_df["Výkon"].apply(clean_time)
-
-        if disc_prefix in SKOKY:
-            # Skoky -> Největší výkon nahoře
-            full_df = full_df.sort_values(by="Sort", ascending=False)
-        else:
-            # Běhy -> Nejnižší čas nahoře
-            full_df = full_df.sort_values(by="Sort", ascending=True)
-
+        full_df = full_df.sort_values(by="Sort", ascending=disc_prefix not in SKOKY)
         del full_df["Sort"]
 
     for c in ["Datum_Obj", "Zdroj_Rok", "Zdroj_Kategorie"]:
-        if c in full_df.columns: del full_df[c]
+        if c in full_df.columns:
+            del full_df[c]
 
-    # Uložení
-    for gender_label in ["DOROSTENCI", "DOROSTENKY"]:
+    for gender_label in active_genders:
         sheet_name = f"{disc_prefix}_{gender_label}"
         data = full_df[full_df["Cilovy_List"] == gender_label].copy()
-
-        if "Cilovy_List" in data.columns: del data["Cilovy_List"]
+        if "Cilovy_List" in data.columns:
+            del data["Cilovy_List"]
         data = data.fillna("")
 
         if not data.empty:
             try:
-                try: ws = spreadsheet.worksheet(sheet_name)
-                except: ws = spreadsheet.add_worksheet(title=sheet_name, rows=1000, cols=20)
+                try:
+                    ws = spreadsheet.worksheet(sheet_name)
+                except Exception:
+                    ws = spreadsheet.add_worksheet(title=sheet_name, rows=1500, cols=20)
 
                 ws.clear()
                 ws.update(range_name="A1", values=[data.columns.tolist()] + data.values.tolist())
-
                 ws.update_acell("J1", f"Aktualizace: {datetime.now().strftime('%d.%m.%Y - %H:%M:%S')}")
-                print(f"   ✅ Uloženo: {sheet_name} ({len(data)} řádků)", flush=True)
-            except Exception as e: print(f"   ❌ Chyba zápisu {sheet_name}: {e}", flush=True)
+                log(f"   ✅ Uloženo: {sheet_name} ({len(data)} řádků)")
+            except Exception as e:
+                log(f"   ❌ Chyba zápisu {sheet_name}: {e}")
         else:
-            print(f"   ⚠️ {sheet_name}: Prázdné (po filtraci).", flush=True)
+            log(f"   ⚠️ {sheet_name}: Prázdné (po filtraci).")
 
 def run():
-    print(f"🚀 START: Import DOROST (Běhy=Ano, Skoky=Ne)", flush=True)
+    log("🚀 START: Import DOROST")
 
     creds_json = os.environ.get("GOOGLE_CREDENTIALS")
     if not creds_json:
-         if os.path.exists("credentials.json"):
-             with open("credentials.json") as f: creds_json = f.read()
-         else: raise ValueError("Chybí klíč!")
+        if os.path.exists("credentials.json"):
+            with open("credentials.json") as f:
+                creds_json = f.read()
+        else:
+            raise ValueError("Chybí klíč!")
 
-    creds = ServiceAccountCredentials.from_json_keyfile_dict(json.loads(creds_json), ["https://spreadsheets.google.com/feeds", "https://www.googleapis.com/auth/drive"])
+    creds = ServiceAccountCredentials.from_json_keyfile_dict(
+        json.loads(creds_json),
+        ["https://spreadsheets.google.com/feeds", "https://www.googleapis.com/auth/drive"]
+    )
     client = gspread.authorize(creds)
 
-    try: spreadsheet = client.open(NAZEV_TABULKY)
-    except: print(f"❌ Tabulka '{NAZEV_TABULKY}' neexistuje!", flush=True); return
+    try:
+        spreadsheet = client.open(NAZEV_TABULKY)
+    except Exception:
+        log(f"❌ Tabulka '{NAZEV_TABULKY}' neexistuje!")
+        return
+
+    control_settings = load_control_settings(spreadsheet)
+
+    only_disc = os.environ.get("ONLY_DISCIPLINE", "").strip()
+    disciplines_to_run = DISCIPLINY
+    if only_disc:
+        if only_disc in DISCIPLINY:
+            disciplines_to_run = {only_disc: DISCIPLINY[only_disc]}
+            log(f"🎯 Omezeno na disciplínu z prostředí: {only_disc}")
+        else:
+            log(f"⚠️ Neznámá disciplína ONLY_DISCIPLINE='{only_disc}', běžím vše.")
 
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         page = browser.new_page()
-        page.goto("https://online.atletika.cz/kalendar/rozsirene-hledani/")
-        page.wait_for_timeout(3000)
 
-        for prefix, search_text in DISCIPLINY.items():
-            process_discipline(page, spreadsheet, prefix, search_text)
+        def route_handler(route):
+            if route.request.resource_type in {"image", "media", "font"}:
+                route.abort()
+            else:
+                route.continue_()
+
+        page.route("**/*", route_handler)
+
+        log("🌐 Otevírám stránku...")
+        page.goto("https://online.atletika.cz/kalendar/rozsirene-hledani/")
+        wait_for_page_ready(page, timeout=10000, settle_ms=150)
+
+        for prefix, search_text in disciplines_to_run.items():
+            process_discipline(
+                page,
+                spreadsheet,
+                prefix,
+                search_text,
+                control_settings.get(prefix, {"DOROSTENCI": True, "DOROSTENKY": True})
+            )
 
         browser.close()
 
-    print("\n🏁 VŠECHNO HOTOVO.", flush=True)
+    log("🏁 VŠECHNO HOTOVO.")
 
 if __name__ == "__main__":
     run()

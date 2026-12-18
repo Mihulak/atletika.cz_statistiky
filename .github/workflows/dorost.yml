@@ -1,36 +1,159 @@
 name: 2. Import Dorost
-
 on:
-  workflow_run:
-    workflows: ["1. Import Zactvo"] # Musí přesně odpovídat jménu v zactvo.yml
-    types:
-      - completed
+  schedule:
+    - cron: '0 2 * * *'    # Start v 03:00 SEČ (02:00 UTC), aby nekolidoval se žactvem
   workflow_dispatch:
 
 jobs:
-  scrape-and-update:
-    # Spustit jen pokud Žactvo dopadlo dobře (success)
-    if: false
-    # if: ${{ github.event.workflow_run.conclusion == 'success' }}
-    
-    runs-on: ubuntu-latest  # poslední verze
-    timeout-minutes: 20    # timeout proti zaseknutí
-    
+  import-60m:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Stáhnout kód
-        uses: actions/checkout@v4  # v4 místo v3
-
+        uses: actions/checkout@v4
       - name: Nastavit Python
-        uses: actions/setup-python@v5  # v5 místo v4
+        uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-
       - name: Instalovat knihovny
         run: |
           pip install -r requirements.txt
-          playwright install chromium  # ← ODSTRANĚNO: --with-deps
-
-      - name: Spustit skript
+          playwright install chromium
+      - name: Spustit 60m
         env:
           GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
-        run: python dorost.py
+          USE_CONTROL_SHEET: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
+          ONLY_DISCIPLINE: 60m
+        run: python -u dorost.py
+
+  import-200m:
+    needs: import-60m
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Stáhnout kód
+        uses: actions/checkout@v4
+      - name: Nastavit Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Instalovat knihovny
+        run: |
+          pip install -r requirements.txt
+          playwright install chromium
+      - name: Spustit 200m
+        env:
+          GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+          USE_CONTROL_SHEET: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
+          ONLY_DISCIPLINE: 200m
+        run: python -u dorost.py
+
+  import-400m:
+    needs: import-200m
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Stáhnout kód
+        uses: actions/checkout@v4
+      - name: Nastavit Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Instalovat knihovny
+        run: |
+          pip install -r requirements.txt
+          playwright install chromium
+      - name: Spustit 400m
+        env:
+          GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+          USE_CONTROL_SHEET: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
+          ONLY_DISCIPLINE: 400m
+        run: python -u dorost.py
+
+  import-800m:
+    needs: import-400m
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Stáhnout kód
+        uses: actions/checkout@v4
+      - name: Nastavit Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Instalovat knihovny
+        run: |
+          pip install -r requirements.txt
+          playwright install chromium
+      - name: Spustit 800m
+        env:
+          GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+          USE_CONTROL_SHEET: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
+          ONLY_DISCIPLINE: 800m
+        run: python -u dorost.py
+
+  import-dalka:
+    needs: import-800m
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Stáhnout kód
+        uses: actions/checkout@v4
+      - name: Nastavit Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Instalovat knihovny
+        run: |
+          pip install -r requirements.txt
+          playwright install chromium
+      - name: Spustit DÁLKA
+        env:
+          GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+          USE_CONTROL_SHEET: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
+          ONLY_DISCIPLINE: DÁLKA
+        run: python -u dorost.py
+
+  import-vyska:
+    needs: import-dalka
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Stáhnout kód
+        uses: actions/checkout@v4
+      - name: Nastavit Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Instalovat knihovny
+        run: |
+          pip install -r requirements.txt
+          playwright install chromium
+      - name: Spustit VÝŠKA
+        env:
+          GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+          USE_CONTROL_SHEET: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
+          ONLY_DISCIPLINE: VÝŠKA
+        run: python -u dorost.py
+
+  import-trojskok:
+    needs: import-vyska
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Stáhnout kód
+        uses: actions/checkout@v4
+      - name: Nastavit Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Instalovat knihovny
+        run: |
+          pip install -r requirements.txt
+          playwright install chromium
+      - name: Spustit TROJSKOK
+        env:
+          GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+          USE_CONTROL_SHEET: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
+          ONLY_DISCIPLINE: TROJSKOK
+        run: python -u dorost.py

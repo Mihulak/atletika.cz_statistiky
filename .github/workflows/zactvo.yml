@@ -1,7 +1,12 @@
 name: 1. Import Zactvo
 on:
   schedule:
-    - cron: '40 5 * * *'
+    - cron: '0 5 * * *'    # DÁLKA
+    - cron: '30 5 * * *'   # 60m
+    - cron: '0 6 * * *'    # 150m
+    - cron: '30 6 * * *'   # 300m
+    - cron: '0 7 * * *'    # 800m
+    - cron: '30 7 * * *'   # VÝŠKA
   workflow_dispatch:
 
 jobs:
@@ -23,8 +28,22 @@ jobs:
           pip install -r requirements.txt
           playwright install chromium
 
+      - name: Určit disciplínu pro plánovaný běh
+        id: disc
+        run: |
+          case "${{ github.event.schedule }}" in
+            "0 5 * * *")  echo "name=DÁLKA" >> "$GITHUB_OUTPUT" ;;
+            "30 5 * * *") echo "name=60m" >> "$GITHUB_OUTPUT" ;;
+            "0 6 * * *")  echo "name=150m" >> "$GITHUB_OUTPUT" ;;
+            "30 6 * * *") echo "name=300m" >> "$GITHUB_OUTPUT" ;;
+            "0 7 * * *")  echo "name=800m" >> "$GITHUB_OUTPUT" ;;
+            "30 7 * * *") echo "name=VÝŠKA" >> "$GITHUB_OUTPUT" ;;
+            *)            echo "name=" >> "$GITHUB_OUTPUT" ;;
+          esac
+
       - name: Spustit skript
         env:
           GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
           USE_CONTROL_SHEET: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
+          ONLY_DISCIPLINE: ${{ steps.disc.outputs.name }}
         run: python -u zactvo.py

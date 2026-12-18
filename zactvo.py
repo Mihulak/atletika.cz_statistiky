@@ -488,6 +488,15 @@ def run():
 
     control_settings = load_control_settings(spreadsheet)
 
+    only_disc = os.environ.get("ONLY_DISCIPLINE", "").strip()
+    disciplines_to_run = DISCIPLINY
+    if only_disc:
+        if only_disc in DISCIPLINY:
+            disciplines_to_run = {only_disc: DISCIPLINY[only_disc]}
+            log(f"🎯 Omezeno na disciplínu z prostředí: {only_disc}")
+        else:
+            log(f"⚠️ Neznámá disciplína ONLY_DISCIPLINE='{only_disc}', běžím vše.")
+
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         page = browser.new_page()
@@ -504,7 +513,7 @@ def run():
         page.goto("https://online.atletika.cz/kalendar/rozsirene-hledani/")
         wait_for_page_ready(page, timeout=10000, settle_ms=150)
 
-        for prefix, search_text in DISCIPLINY.items():
+        for prefix, search_text in disciplines_to_run.items():
             process_discipline(
                 page,
                 spreadsheet,

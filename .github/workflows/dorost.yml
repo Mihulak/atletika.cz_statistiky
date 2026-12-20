@@ -7,7 +7,7 @@ on:
 jobs:
   import-60m:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - name: Stáhnout kód
         uses: actions/checkout@v4

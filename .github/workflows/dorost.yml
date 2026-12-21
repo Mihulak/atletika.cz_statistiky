@@ -1,8 +1,12 @@
 name: 2. Import Dorost
 on:
   schedule:
-    - cron: '0 5 * * *'    # Start v 03:00 SEČ (02:00 UTC), aby nekolidoval se žactvem
+    - cron: '0 5 * * *'    # Start v 06:00 SEČ (05:00 UTC), aby nekolidoval se žactvem
   workflow_dispatch:
+
+concurrency:
+  group: atletika-import
+  cancel-in-progress: false
 
 jobs:
   import-60m:

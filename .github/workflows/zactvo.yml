@@ -4,6 +4,10 @@ on:
     - cron: '0 0 * * *'    # Start v 01:00 SEČ (00:00 UTC)
   workflow_dispatch:
 
+concurrency:
+  group: atletika-import
+  cancel-in-progress: false
+
 jobs:
   import-dalka:
     runs-on: ubuntu-latest

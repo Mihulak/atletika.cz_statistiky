@@ -7,7 +7,7 @@ on:
 jobs:
   import-dalka:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - name: Stáhnout kód
         uses: actions/checkout@v4
@@ -29,7 +29,7 @@ jobs:
   import-60m:
     needs: import-dalka
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - name: Stáhnout kód
         uses: actions/checkout@v4
@@ -51,7 +51,7 @@ jobs:
   import-150m:
     needs: import-60m
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - name: Stáhnout kód
         uses: actions/checkout@v4
@@ -73,7 +73,7 @@ jobs:
   import-300m:
     needs: import-150m
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - name: Stáhnout kód
         uses: actions/checkout@v4
@@ -95,7 +95,7 @@ jobs:
   import-800m:
     needs: import-300m
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - name: Stáhnout kód
         uses: actions/checkout@v4
@@ -117,7 +117,7 @@ jobs:
   import-vyska:
     needs: import-800m
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - name: Stáhnout kód
         uses: actions/checkout@v4

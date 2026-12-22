@@ -1,7 +1,7 @@
 name: 1. Import Zactvo
 on:
   schedule:
-    - cron: '0 0 * * *'    # Start v 01:00 SEČ (00:00 UTC)
+    - cron: '47 23 * * *'    # Start v 00:47 SEČ = UTC+1
   workflow_dispatch:
 
 concurrency:

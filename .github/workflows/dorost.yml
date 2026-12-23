@@ -1,7 +1,7 @@
 name: 2. Import Dorost
 on:
   schedule:
-    - cron: '23 4 * * *'    # Start v 05:23 SEČ = UTC+1, aby nekolidoval se žactvem
+    - cron: '47 5 * * *'    # Start v 06:47 SEČ = UTC+1, aby nekolidoval se žactvem
   workflow_dispatch:
 
 concurrency:
